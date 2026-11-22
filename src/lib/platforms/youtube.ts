@@ -1,0 +1,181 @@
+import type {
+  AccountContext,
+  InboxMessage,
+  InboxReply,
+  PlatformAdapter,
+} from "@/lib/platforms/types";
+
+type YoutubeCommentSnippet = {
+  authorDisplayName?: string;
+  authorProfileImageUrl?: string;
+  authorChannelId?: { value?: string };
+  textDisplay?: string;
+  textOriginal?: string;
+  publishedAt?: string;
+};
+
+type YoutubeComment = {
+  id: string;
+  snippet?: {
+    authorDisplayName?: string;
+    authorProfileImageUrl?: string;
+    authorChannelId?: { value?: string };
+    textDisplay?: string;
+    textOriginal?: string;
+    publishedAt?: string;
+  };
+};
+
+type YoutubeCommentThread = {
+  id: string;
+  snippet?: {
+    totalReplyCount?: number;
+    topLevelComment?: YoutubeComment;
+  };
+  replies?: { comments?: YoutubeComment[] };
+};
+
+function mapReply(comment: YoutubeComment, channelId: string): InboxReply {
+  const snippet = comment.snippet ?? {};
+  return {
+    id: comment.id,
+    senderName: snippet.authorDisplayName || "YouTube user",
+    senderPhoto: snippet.authorProfileImageUrl || "",
+    text: (snippet.textDisplay || snippet.textOriginal || "").replace(/<[^>]*>/g, ""),
+    time: snippet.publishedAt || "",
+    isMe: snippet.authorChannelId?.value === channelId,
+  };
+}
+
+async function youtubeGet(path: string, accessToken: string) {
+  const response = await fetch(`https://www.googleapis.com/youtube/v3/${path}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error?.message || "YouTube returned an account error.");
+  }
+  return data;
+}
+
+export const youtube: PlatformAdapter = {
+  connect() {
+    return "/api/connect/google";
+  },
+
+  async fetchMessages(context: AccountContext): Promise<InboxMessage[]> {
+    const channel = await youtubeGet(
+      "channels?part=contentDetails,snippet&mine=true",
+      context.accessToken,
+    );
+    const channelId = channel.items?.[0]?.id || "";
+    const uploadsId =
+      channel.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploadsId) return [];
+
+    const playlist = await youtubeGet(
+      `playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsId)}&maxResults=25`,
+      context.accessToken,
+    );
+
+    const messages: InboxMessage[] = [];
+    for (const item of playlist.items ?? []) {
+      const videoId = item.snippet?.resourceId?.videoId;
+      if (!videoId) continue;
+
+      let comments: { items?: YoutubeCommentThread[] };
+      try {
+        comments = await youtubeGet(
+          `commentThreads?part=snippet,replies&videoId=${encodeURIComponent(videoId)}&maxResults=100&order=time`,
+          context.accessToken,
+        );
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.toLowerCase().includes("has disabled comments")
+        ) {
+          continue;
+        }
+        throw error;
+      }
+
+      for (const thread of comments.items ?? []) {
+        const topLevelComment = thread.snippet?.topLevelComment;
+        const comment = topLevelComment?.snippet;
+        if (!comment || !topLevelComment) continue;
+        const videoLink = `https://www.youtube.com/watch?v=${videoId}`;
+        let replies = (thread.replies?.comments ?? []).map((reply) =>
+          mapReply(reply, channelId),
+        );
+
+        if ((thread.snippet?.totalReplyCount ?? 0) > replies.length) {
+          const allReplies: YoutubeComment[] = [];
+          let pageToken: string | undefined;
+          do {
+            const query = new URLSearchParams({
+              part: "snippet",
+              parentId: topLevelComment.id,
+              maxResults: "100",
+            });
+            if (pageToken) query.set("pageToken", pageToken);
+            const replyPage = await youtubeGet(
+              `comments?${query.toString()}`,
+              context.accessToken,
+            );
+            allReplies.push(...(replyPage.items ?? []));
+            pageToken = replyPage.nextPageToken;
+          } while (pageToken);
+          replies = allReplies.map((reply) => mapReply(reply, channelId));
+        }
+
+        messages.push({
+          id: thread.id,
+          platform: "youtube",
+          type: "comment",
+          senderName: comment.authorDisplayName || "YouTube user",
+          senderPhoto: comment.authorProfileImageUrl || "",
+          text: comment.textDisplay?.replace(/<[^>]*>/g, "") || "",
+          time: comment.publishedAt || "",
+          link: videoLink,
+          replies,
+          replyTarget: { kind: "youtube-comment", id: topLevelComment.id },
+        });
+      }
+    }
+    return messages;
+  },
+
+  async reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply> {
+    if (message.replyTarget?.kind !== "youtube-comment") {
+      throw new Error("This YouTube message cannot be replied to.");
+    }
+
+    const response = await fetch("https://www.googleapis.com/youtube/v3/comments?part=snippet", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${context.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        snippet: {
+          parentId: message.replyTarget.id,
+          textOriginal: text,
+        },
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error?.message || "YouTube could not send the reply.");
+    }
+    const replySnippet = data.snippet as YoutubeCommentSnippet | undefined;
+    return {
+      id: data.id || `local-${Date.now()}`,
+      senderName: replySnippet?.authorDisplayName || "You",
+      senderPhoto: replySnippet?.authorProfileImageUrl || "",
+      text,
+      time: replySnippet?.publishedAt || new Date().toISOString(),
+      isMe: true,
+    };
+  },
+};

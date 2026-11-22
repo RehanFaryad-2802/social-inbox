@@ -1,8 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --surface: #ffffff;
+  --surface-muted: #f1f5f9;
+  --muted: #64748b;
+  --subtle: #94a3b8;
+  --border: #e2e8f0;
+  --border-soft: #f1f5f9;
+  --error-background: #fff7ed;
+  --error-border: #fed7aa;
+  --error-foreground: #9a3412;
 }
 
 @theme inline {
@@ -12,15 +22,77 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0b1120;
+  --foreground: #e2e8f0;
+  --surface: #111827;
+  --surface-muted: #1e293b;
+  --muted: #a3b2c7;
+  --subtle: #8493a8;
+  --border: #334155;
+  --border-soft: #273449;
+  --error-background: #3b241b;
+  --error-border: #854d0e;
+  --error-foreground: #fed7aa;
+}
+
+:root[data-theme="dark"] .bg-slate-50,
+:root[data-theme="dark"] main.bg-slate-50 {
+  background-color: var(--background);
+}
+
+:root[data-theme="dark"] .bg-white {
+  background-color: var(--surface);
+}
+
+:root[data-theme="dark"] .bg-slate-100,
+:root[data-theme="dark"] .hover\:bg-slate-100:hover {
+  background-color: var(--surface-muted);
+}
+
+:root[data-theme="dark"] .text-slate-950,
+:root[data-theme="dark"] .text-slate-900,
+:root[data-theme="dark"] .text-slate-800,
+:root[data-theme="dark"] .text-slate-700,
+:root[data-theme="dark"] .text-slate-600 {
+  color: var(--foreground);
+}
+
+:root[data-theme="dark"] .text-slate-500,
+:root[data-theme="dark"] .text-slate-400 {
+  color: var(--muted);
+}
+
+:root[data-theme="dark"] .border-slate-100,
+:root[data-theme="dark"] .border-slate-200,
+:root[data-theme="dark"] .border-slate-300 {
+  border-color: var(--border);
+}
+
+:root[data-theme="dark"] .bg-amber-50 {
+  background-color: var(--error-background);
+}
+
+:root[data-theme="dark"] .border-amber-200 {
+  border-color: var(--error-border);
+}
+
+:root[data-theme="dark"] .text-amber-800 {
+  color: var(--error-foreground);
+}
+
+:root[data-theme="dark"] input {
+  background-color: var(--surface);
+  color: var(--foreground);
+}
+
+:root[data-theme="dark"] input::placeholder {
+  color: var(--subtle);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
