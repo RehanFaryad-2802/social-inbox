@@ -27,7 +27,12 @@ import ThemeToggle from "@/components/theme-toggle";
 type InboxResponse = {
   messages: InboxMessage[];
   connected: PlatformName[];
-  errors: Array<{ platform: PlatformName; message: string; kind?: "notice" }>;
+  errors: Array<{
+    platform: PlatformName;
+    message: string;
+    kind?: "notice";
+    reconnect?: boolean;
+  }>;
   stateError?: string;
 };
 type SavedReply = { id: string; text: string };
@@ -533,10 +538,29 @@ export default function Home() {
       </header>
 
       <div className="mx-auto max-w-6xl px-4 py-6">
-        {data?.errors.map((error) => (
-          <div key={error.platform} className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span><strong className="capitalize">{error.kind === "notice" ? "Notice" : error.platform}:</strong> {error.message}</span>
+        {data?.errors.map((error, index) => (
+          <div
+            key={`${error.platform}-${error.kind || "error"}-${index}`}
+            role="alert"
+            className={`mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 ${
+              error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
+            }`}
+          >
+            {error.kind !== "notice" && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+            <span>
+              <strong className={error.kind === "notice" ? "" : "capitalize"}>
+                {error.kind === "notice" ? "Notice" : error.platform}:
+              </strong>{" "}
+              {error.message}
+              {error.reconnect && (
+                <Link
+                  href="/api/connect/google"
+                  className="ml-2 inline-flex font-semibold underline underline-offset-2"
+                >
+                  Reconnect YouTube
+                </Link>
+              )}
+            </span>
           </div>
         ))}
         {(data?.stateError || stateActionError) && (

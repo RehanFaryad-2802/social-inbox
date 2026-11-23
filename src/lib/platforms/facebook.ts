@@ -129,7 +129,22 @@ export const facebook: PlatformAdapter = {
           });
         }
       }
+    }
 
+    return messages;
+  },
+
+  async fetchDirectMessages(context: AccountContext): Promise<InboxMessage[]> {
+    const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
+    if (!pages.data?.length) {
+      throw new Error(
+        "Facebook login succeeded, but no Pages are available to this account. Confirm it has Page access and pages_show_list was granted.",
+      );
+    }
+
+    const messages: InboxMessage[] = [];
+    for (const page of pages.data ?? []) {
+      const pageToken = page.access_token as string;
       const conversations = await graphGet(
         `${page.id}/conversations?platform=messenger&fields=id,updated_time,participants&limit=100`,
         pageToken,
@@ -189,7 +204,6 @@ export const facebook: PlatformAdapter = {
         messageCount: pageMessageCount,
       });
     }
-
     return messages;
   },
 

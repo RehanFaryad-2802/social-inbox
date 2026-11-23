@@ -31,6 +31,8 @@ export type InboxMessage = {
 };
 
 export type AccountContext = {
+  userId: string;
+  providerAccountId: string;
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number;
@@ -40,6 +42,7 @@ export type AccountContext = {
 export type PlatformAdapter = {
   connect(): string;
   fetchMessages(context: AccountContext): Promise<InboxMessage[]>;
+  fetchDirectMessages?(context: AccountContext): Promise<InboxMessage[]>;
   reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply | void>;
   performCommentAction?(
     context: AccountContext,

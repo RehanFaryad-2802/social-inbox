@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
+import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
@@ -10,6 +11,7 @@ type PlatformError = {
   platform: PlatformName;
   message: string;
   kind?: "notice";
+  reconnect?: boolean;
 };
 
 function simpleError(error: unknown) {
@@ -40,19 +42,57 @@ export async function GET() {
 
   await Promise.all(
     jobs.map(async ({ platform, accountPlatform }) => {
+      let accounts: Awaited<ReturnType<typeof getAccounts>>;
       try {
-        const accounts = await getAccounts(userId, accountPlatform);
-
-        for (const account of accounts) {
-          const accountMessages = await platforms[platform].fetchMessages(account);
-          messages.push(...accountMessages);
-        }
-        if (accounts.length > 0) connected.push(platform);
+        accounts = await getAccounts(userId, accountPlatform);
       } catch (error) {
         errors.push({
           platform,
           message: simpleError(error),
         });
+        return;
+      }
+
+      if (accounts.length === 0) return;
+      connected.push(platform);
+
+      const adapter = platforms[platform];
+      for (const account of accounts) {
+        if (!adapter.fetchDirectMessages) {
+          try {
+            messages.push(...(await adapter.fetchMessages(account)));
+          } catch (error) {
+            errors.push({
+              platform,
+              message: simpleError(error),
+              reconnect:
+                platform === "youtube" && error instanceof GoogleReconnectRequiredError,
+            });
+          }
+          continue;
+        }
+
+        const [contentResult, directMessageResult] = await Promise.allSettled([
+          adapter.fetchMessages(account),
+          adapter.fetchDirectMessages(account),
+        ]);
+        if (contentResult.status === "fulfilled") {
+          messages.push(...contentResult.value);
+        } else {
+          errors.push({
+            platform,
+            message: simpleError(contentResult.reason),
+          });
+        }
+        if (directMessageResult.status === "fulfilled") {
+          messages.push(...directMessageResult.value);
+        } else {
+          errors.push({
+            platform,
+            message: simpleError(directMessageResult.reason),
+            kind: "notice",
+          });
+        }
       }
     }),
   );
@@ -60,7 +100,8 @@ export async function GET() {
   for (const platform of ["facebook", "instagram"] as const) {
     if (
       connected.includes(platform) &&
-      !messages.some((message) => message.platform === platform && message.type === "dm")
+      !messages.some((message) => message.platform === platform && message.type === "dm") &&
+      !errors.some((error) => error.platform === platform && error.kind === "notice")
     ) {
       errors.push({
         platform,

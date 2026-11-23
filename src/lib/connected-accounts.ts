@@ -14,6 +14,18 @@ type SaveAccountInput = {
 
 export async function saveConnectedAccount(input: SaveAccountInput) {
   const supabase = getSupabaseAdmin();
+  let existingRefreshTokenEncrypted: string | null = null;
+  if (input.platform === "google" && !input.refreshToken) {
+    const { data, error } = await supabase
+      .from("connected_accounts")
+      .select("refresh_token_encrypted")
+      .eq("user_id", input.userId)
+      .eq("platform", input.platform)
+      .eq("provider_account_id", input.providerAccountId)
+      .maybeSingle();
+    if (error) throw new Error(`Could not preserve the Google refresh token: ${error.message}`);
+    existingRefreshTokenEncrypted = data?.refresh_token_encrypted ?? null;
+  }
   const row = {
     user_id: input.userId,
     platform: input.platform,
@@ -21,7 +33,9 @@ export async function saveConnectedAccount(input: SaveAccountInput) {
     access_token_encrypted: encryptToken(input.accessToken),
     refresh_token_encrypted: input.refreshToken
       ? encryptToken(input.refreshToken)
-      : null,
+      : input.platform === "google"
+        ? existingRefreshTokenEncrypted
+        : null,
     expires_at: input.expiresAt ?? null,
     scopes: input.scopes ?? [],
     metadata: input.metadata ?? {},
@@ -34,6 +48,39 @@ export async function saveConnectedAccount(input: SaveAccountInput) {
   if (error) {
     throw new Error(`Could not save the ${input.platform} account: ${error.message}`);
   }
+}
+
+export async function updateConnectedAccessToken(input: {
+  userId: string;
+  platform: SaveAccountInput["platform"];
+  providerAccountId: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+}) {
+  const supabase = getSupabaseAdmin();
+  const update: {
+    access_token_encrypted: string;
+    refresh_token_encrypted?: string;
+    expires_at: number;
+  } = {
+    access_token_encrypted: encryptToken(input.accessToken),
+    expires_at: input.expiresAt,
+  };
+  if (input.refreshToken) {
+    update.refresh_token_encrypted = encryptToken(input.refreshToken);
+  }
+
+  const { data, error } = await supabase
+    .from("connected_accounts")
+    .update(update)
+    .eq("user_id", input.userId)
+    .eq("platform", input.platform)
+    .eq("provider_account_id", input.providerAccountId)
+    .select("user_id")
+    .maybeSingle();
+  if (error) throw new Error(`Could not save the refreshed ${input.platform} token: ${error.message}`);
+  if (!data) throw new Error(`The connected ${input.platform} account could not be found.`);
 }
 
 export async function deleteConnectedAccount(

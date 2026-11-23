@@ -4,6 +4,10 @@ import type {
   InboxReply,
   PlatformAdapter,
 } from "@/lib/platforms/types";
+import {
+  getGoogleAccessToken,
+  GoogleReconnectRequiredError,
+} from "@/lib/google-token";
 
 type YoutubeCommentSnippet = {
   authorDisplayName?: string;
@@ -47,11 +51,30 @@ function mapReply(comment: YoutubeComment, channelId: string): InboxReply {
   };
 }
 
-async function youtubeGet(path: string, accessToken: string) {
-  const response = await fetch(`https://www.googleapis.com/youtube/v3/${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: "no-store",
-  });
+async function youtubeRequest(
+  url: string,
+  context: AccountContext,
+  init: RequestInit = {},
+) {
+  const send = async (accessToken: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    return fetch(url, { ...init, headers, cache: "no-store" });
+  };
+
+  let response = await send(await getGoogleAccessToken(context));
+  if (response.status === 401) {
+    response = await send(await getGoogleAccessToken(context, true));
+    if (response.status === 401) throw new GoogleReconnectRequiredError();
+  }
+  return response;
+}
+
+async function youtubeGet(path: string, context: AccountContext) {
+  const response = await youtubeRequest(
+    `https://www.googleapis.com/youtube/v3/${path}`,
+    context,
+  );
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error?.message || "YouTube returned an account error.");
@@ -67,7 +90,7 @@ export const youtube: PlatformAdapter = {
   async fetchMessages(context: AccountContext): Promise<InboxMessage[]> {
     const channel = await youtubeGet(
       "channels?part=contentDetails,snippet&mine=true",
-      context.accessToken,
+      context,
     );
     const channelId = channel.items?.[0]?.id || "";
     const uploadsId =
@@ -76,7 +99,7 @@ export const youtube: PlatformAdapter = {
 
     const playlist = await youtubeGet(
       `playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsId)}&maxResults=25`,
-      context.accessToken,
+      context,
     );
 
     const messages: InboxMessage[] = [];
@@ -88,7 +111,7 @@ export const youtube: PlatformAdapter = {
       try {
         comments = await youtubeGet(
           `commentThreads?part=snippet,replies&videoId=${encodeURIComponent(videoId)}&maxResults=100&order=time`,
-          context.accessToken,
+          context,
         );
       } catch (error) {
         if (
@@ -121,7 +144,7 @@ export const youtube: PlatformAdapter = {
             if (pageToken) query.set("pageToken", pageToken);
             const replyPage = await youtubeGet(
               `comments?${query.toString()}`,
-              context.accessToken,
+              context,
             );
             allReplies.push(...(replyPage.items ?? []));
             pageToken = replyPage.nextPageToken;
@@ -151,19 +174,20 @@ export const youtube: PlatformAdapter = {
       throw new Error("This YouTube message cannot be replied to.");
     }
 
-    const response = await fetch("https://www.googleapis.com/youtube/v3/comments?part=snippet", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${context.accessToken}`,
-        "Content-Type": "application/json",
+    const response = await youtubeRequest(
+      "https://www.googleapis.com/youtube/v3/comments?part=snippet",
+      context,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          snippet: {
+            parentId: message.replyTarget.id,
+            textOriginal: text,
+          },
+        }),
       },
-      body: JSON.stringify({
-        snippet: {
-          parentId: message.replyTarget.id,
-          textOriginal: text,
-        },
-      }),
-    });
+    );
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.error?.message || "YouTube could not send the reply.");
@@ -195,10 +219,8 @@ export const youtube: PlatformAdapter = {
         ? { id: message.replyTarget.id }
         : { id: message.replyTarget.id, moderationStatus: "heldForReview" },
     );
-    const response = await fetch(`${url}?${query.toString()}`, {
+    const response = await youtubeRequest(`${url}?${query.toString()}`, context, {
       method: action === "delete" ? "DELETE" : "POST",
-      headers: { Authorization: `Bearer ${context.accessToken}` },
-      cache: "no-store",
     });
     const result = response.status === 204 ? null : await response.json();
     if (!response.ok) {

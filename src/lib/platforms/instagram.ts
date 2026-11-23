@@ -133,6 +133,30 @@ export const instagram: PlatformAdapter = {
           });
         }
       }
+    }
+
+    if (!hasInstagramAccount) {
+      throw new Error(
+        "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
+      );
+    }
+
+    return messages;
+  },
+
+  async fetchDirectMessages(context: AccountContext): Promise<InboxMessage[]> {
+    const pages = await graphGet(
+      "me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
+      context.accessToken,
+    );
+    const messages: InboxMessage[] = [];
+    let hasInstagramAccount = false;
+
+    for (const page of pages.data ?? []) {
+      const pageToken = page.access_token as string;
+      const instagramAccount = page.instagram_business_account;
+      if (!instagramAccount?.id) continue;
+      hasInstagramAccount = true;
 
       const conversations = await graphGet(
         `${page.id}/conversations?platform=instagram&fields=id,updated_time,participants&limit=100`,
@@ -195,7 +219,6 @@ export const instagram: PlatformAdapter = {
         messageCount: pageMessageCount,
       });
     }
-
     if (!hasInstagramAccount) {
       throw new Error(
         "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
