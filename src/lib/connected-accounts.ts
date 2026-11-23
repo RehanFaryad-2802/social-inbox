@@ -51,3 +51,20 @@ export async function deleteConnectedAccount(
     throw new Error(`Could not disconnect ${platform}: ${error.message}`);
   }
 }
+
+export async function deleteOtherInstagramConnections(
+  userId: string,
+  keepProviderAccountId: string,
+) {
+  const supabase = getSupabaseAdmin();
+  const { error } = await supabase
+    .from("connected_accounts")
+    .delete()
+    .eq("user_id", userId)
+    .eq("platform", "instagram")
+    .neq("provider_account_id", keepProviderAccountId);
+
+  if (error) {
+    throw new Error(`Could not update the Instagram connection: ${error.message}`);
+  }
+}

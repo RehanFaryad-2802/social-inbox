@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import {
   deleteConnectedAccount,
+  deleteOtherInstagramConnections,
   saveConnectedAccount,
 } from "@/lib/connected-accounts";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -63,6 +64,13 @@ function verifyState(value: string): OAuthState | null {
 }
 
 function getBaseUrl(request: NextRequest) {
+  const requestOrigin = request.nextUrl.origin;
+  if (
+    requestOrigin === "http://localhost:3000" ||
+    requestOrigin === "https://social-inbox-ashen.vercel.app"
+  ) {
+    return requestOrigin;
+  }
   return process.env.NEXTAUTH_URL || request.nextUrl.origin;
 }
 
@@ -95,10 +103,13 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
   };
   const callbackUrl = getCallbackUrl(provider, baseUrl);
   if (provider === "facebook") {
-    const expectedCallbackUrl = "http://localhost:3000/api/connect/facebook/callback";
+    const expectedCallbackUrls = [
+      "http://localhost:3000/api/connect/facebook/callback",
+      "https://social-inbox-ashen.vercel.app/api/connect/facebook/callback",
+    ];
     console.info("[oauth-connect:facebook] redirect URI", {
       callbackUrl,
-      matchesLocalhostCallback: callbackUrl === expectedCallbackUrl,
+      matchesSupportedOrigin: expectedCallbackUrls.includes(callbackUrl),
     });
   }
 
@@ -379,7 +390,6 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
 
   try {
     const account = await exchangeCode(provider, code, getCallbackUrl(provider, baseUrl));
-    const metadata = { accountName: account.accountName };
     await saveConnectedAccount({
       userId: state.userId,
       platform: provider,
@@ -388,23 +398,31 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
       refreshToken: account.refreshToken,
       expiresAt: account.expiresAt,
       scopes: account.scopes,
-      metadata,
+      metadata: { accountName: account.accountName },
     });
-    if (provider === "facebook" && account.instagramAccountId) {
-      await saveConnectedAccount({
-        userId: state.userId,
-        platform: "instagram",
-        providerAccountId: account.providerAccountId,
-        accessToken: account.accessToken,
-        expiresAt: account.expiresAt,
-        scopes: account.scopes,
-        metadata: {
-          accountName: account.instagramAccountName || "Instagram account",
-          instagramAccountId: account.instagramAccountId,
-        },
-      });
-    } else if (provider === "facebook") {
-      await deleteConnectedAccount(state.userId, "instagram");
+
+    if (provider === "facebook") {
+      if (account.instagramAccountId) {
+        await saveConnectedAccount({
+          userId: state.userId,
+          platform: "instagram",
+          providerAccountId: account.providerAccountId,
+          accessToken: account.accessToken,
+          expiresAt: account.expiresAt,
+          scopes: account.scopes,
+          metadata: {
+            accountName: account.instagramAccountName || "Instagram account",
+            instagramAccountId: account.instagramAccountId,
+            authMethod: "facebook_login",
+          },
+        });
+        await deleteOtherInstagramConnections(
+          state.userId,
+          account.providerAccountId,
+        );
+      } else {
+        await deleteConnectedAccount(state.userId, "instagram");
+      }
     }
     const supabase = getSupabaseAdmin();
     const { data: savedRow, error: saveCheckError } = await supabase

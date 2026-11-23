@@ -122,7 +122,12 @@ export default function ConnectionsPage() {
   const connected = connections.filter((item) => item.connected);
   const notConnected = connections.filter((item) => !item.connected);
   const startConnect = (platform: PlatformName) => {
-    window.location.assign(platform === "youtube" ? "/api/connect/google" : "/api/connect/facebook");
+    const connectRoutes: Record<PlatformName, string> = {
+      youtube: "/api/connect/google",
+      facebook: "/api/connect/facebook",
+      instagram: "/api/connect/facebook",
+    };
+    window.location.assign(connectRoutes[platform]);
   };
 
   return (
