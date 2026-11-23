@@ -27,7 +27,7 @@ import ThemeToggle from "@/components/theme-toggle";
 type InboxResponse = {
   messages: InboxMessage[];
   connected: PlatformName[];
-  errors: Array<{ platform: PlatformName; message: string }>;
+  errors: Array<{ platform: PlatformName; message: string; kind?: "notice" }>;
   stateError?: string;
 };
 type SavedReply = { id: string; text: string };
@@ -536,7 +536,7 @@ export default function Home() {
         {data?.errors.map((error) => (
           <div key={error.platform} className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span><strong className="capitalize">{error.platform}:</strong> {error.message}</span>
+            <span><strong className="capitalize">{error.kind === "notice" ? "Notice" : error.platform}:</strong> {error.message}</span>
           </div>
         ))}
         {(data?.stateError || stateActionError) && (

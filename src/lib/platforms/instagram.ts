@@ -7,14 +7,56 @@ import type {
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
 
-async function graphGet(path: string, accessToken: string) {
+async function graphGet(
+  path: string,
+  accessToken: string,
+  diagnostic?: { label: string; kind: "conversations" | "messages" },
+) {
   const separator = path.includes("?") ? "&" : "?";
-  const response = await fetch(
-    `https://graph.facebook.com/${graphVersion}/${path}${separator}access_token=${encodeURIComponent(accessToken)}`,
-    { cache: "no-store" },
-  );
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message || "Instagram returned an account error.");
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://graph.facebook.com/${graphVersion}/${path}${separator}access_token=${encodeURIComponent(accessToken)}`,
+      { cache: "no-store" },
+    );
+  } catch (error) {
+    if (diagnostic) {
+      const errorMessage =
+        error instanceof Error
+          ? error.message.replaceAll(accessToken, "[REDACTED]")
+          : "Network request failed.";
+      console.error(diagnostic.label, {
+        status: null,
+        errorMessage,
+        [`${diagnostic.kind}Count`]: 0,
+      });
+    }
+    throw new Error("Could not reach Instagram. Check the server connection and try again.");
+  }
+  const body = await response.text();
+  let data: ReturnType<typeof JSON.parse> = {};
+  let parseError: string | null = null;
+  try {
+    data = body ? JSON.parse(body) : {};
+  } catch {
+    parseError = `Instagram returned an invalid response (HTTP ${response.status}).`;
+  }
+  const errorMessage =
+    typeof data.error?.message === "string"
+      ? data.error.message.replaceAll(accessToken, "[REDACTED]")
+      : parseError ?? (response.ok ? null : `Instagram returned HTTP ${response.status}.`);
+  if (diagnostic) {
+    const details = {
+      status: response.status,
+      errorMessage,
+      [`${diagnostic.kind}Count`]: Array.isArray(data.data) ? data.data.length : 0,
+    };
+    if (response.ok && !data.error && !parseError) console.info(diagnostic.label, details);
+    else console.error(diagnostic.label, details);
+  }
+  if (!response.ok || data.error || parseError) {
+    throw new Error(errorMessage || "Instagram returned an account error.");
+  }
   return data;
 }
 
@@ -93,28 +135,65 @@ export const instagram: PlatformAdapter = {
       }
 
       const conversations = await graphGet(
-        `${instagramAccount.id}/conversations?fields=id,messages.limit(50){id,message,created_time,from,to}`,
+        `${page.id}/conversations?platform=instagram&fields=id,updated_time,participants&limit=100`,
         pageToken,
+        { label: "[instagram:inbox] Page conversations", kind: "conversations" },
       );
 
-      for (const conversation of conversations.data ?? []) {
-        for (const dm of conversation.messages?.data ?? []) {
+      let pageMessageCount = 0;
+      for (const [conversationIndex, conversation] of (conversations.data ?? []).entries()) {
+        const participants = conversation.participants?.data ?? [];
+        const customer = participants.find(
+          (participant: { id?: string }) =>
+            participant.id !== instagramAccount.id && participant.id !== page.id,
+        );
+        const messageResult = await graphGet(
+          `${conversation.id}/messages?fields=id,message,created_time,from,to&limit=100`,
+          pageToken,
+          {
+            label: `[instagram:inbox] Conversation ${conversationIndex + 1} messages`,
+            kind: "messages",
+          },
+        );
+        pageMessageCount += messageResult.data?.length ?? 0;
+        for (const dm of messageResult.data ?? []) {
+          const senderId = dm.from?.id;
+          const fromBusiness = senderId === instagramAccount.id;
+          const recipients = Array.isArray(dm.to?.data)
+            ? dm.to.data
+            : dm.to
+              ? [dm.to]
+              : [];
+          const recipientId =
+            customer?.id ||
+            (fromBusiness
+              ? recipients.find(
+                  (person: { id?: string }) =>
+                    person.id !== instagramAccount.id && person.id !== page.id,
+                )?.id
+              : senderId);
           messages.push({
             id: dm.id,
             platform: "instagram",
             type: "dm",
-            senderName: dm.from?.username || dm.from?.name || "Instagram user",
+            senderName: fromBusiness
+              ? "You"
+              : dm.from?.username || dm.from?.name || customer?.name || "Instagram user",
             senderPhoto: "",
             text: dm.message || "",
-            time: dm.created_time,
+            time: dm.created_time || conversation.updated_time || "",
             link: `https://www.instagram.com/direct/t/${conversation.id}`,
             replyTarget: {
               kind: "instagram-dm",
-              id: `${instagramAccount.id}|${dm.from?.id || conversation.id}`,
+              id: `${page.id}|${recipientId || ""}`,
             },
           });
         }
       }
+      console.info("[instagram:inbox] Page conversation summary", {
+        conversationCount: conversations.data?.length ?? 0,
+        messageCount: pageMessageCount,
+      });
     }
 
     if (!hasInstagramAccount) {
@@ -156,17 +235,20 @@ export const instagram: PlatformAdapter = {
       throw new Error("Could not find an Instagram account with permission to reply.");
     }
     if (message.replyTarget?.kind === "instagram-dm") {
-      const [instagramId, recipientId] = message.replyTarget.id.split("|");
+      const [pageId, recipientId] = message.replyTarget.id.split("|");
+      if (!recipientId) {
+        throw new Error("Could not identify the Instagram conversation recipient.");
+      }
       const pages = await graphGet(
         "me/accounts?fields=id,access_token,instagram_business_account{id}",
         context.accessToken,
       );
       const page = (pages.data ?? []).find(
-        (item: { instagram_business_account?: { id: string } }) =>
-          item.instagram_business_account?.id === instagramId,
+        (item: { id: string; instagram_business_account?: { id: string } }) =>
+          item.id === pageId,
       );
       if (!page) throw new Error("Could not find the Instagram account for this conversation.");
-      await graphPost(`${instagramId}/messages`, page.access_token, {
+      await graphPost(`${pageId}/messages`, page.access_token, {
         recipient: { id: recipientId },
         message: { text },
       });

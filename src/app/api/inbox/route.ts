@@ -9,6 +9,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 type PlatformError = {
   platform: PlatformName;
   message: string;
+  kind?: "notice";
 };
 
 function simpleError(error: unknown) {
@@ -55,6 +56,22 @@ export async function GET() {
       }
     }),
   );
+
+  for (const platform of ["facebook", "instagram"] as const) {
+    if (
+      connected.includes(platform) &&
+      !messages.some((message) => message.platform === platform && message.type === "dm")
+    ) {
+      errors.push({
+        platform,
+        kind: "notice",
+        message:
+          platform === "instagram"
+            ? "Meta returned no Instagram conversations. If you expect DMs, enable Allow Access to Messages in Instagram Settings > Messages and story replies > Message controls > Connected tools."
+            : "Meta returned no Facebook Messenger conversations. If you expect DMs, confirm this is the correct Page and that Page messaging access is enabled.",
+      });
+    }
+  }
 
   try {
     const supabase = getSupabaseAdmin();
