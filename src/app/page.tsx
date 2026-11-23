@@ -50,6 +50,7 @@ type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
 type InboxRow =
+  | { kind: "heading"; key: string; label: string; count: number }
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
   | { kind: "conversation"; key: string; time: number; conversation: DmConversation };
 
@@ -495,22 +496,36 @@ export default function Home() {
     });
   }, [cutoff, platformConversations, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
   const rows = useMemo<InboxRow[]>(
-    () =>
-      [
-        ...filtered.map((message) => ({
+    () => [
+      ...(filtered.length > 0
+        ? [
+            { kind: "heading" as const, key: "comments-heading", label: "Comments", count: filtered.length },
+            ...filtered.map((message) => ({
           kind: "comment" as const,
           key: `${message.platform}-${message.id}`,
           time: messageTime(message),
           message,
-        })),
-        ...filteredConversations.map((conversation) => ({
+            })),
+          ]
+        : []),
+      ...(filteredConversations.length > 0
+        ? [
+            {
+              kind: "heading" as const,
+              key: "dms-heading",
+              label: "Direct Messages",
+              count: filteredConversations.length,
+            },
+            ...filteredConversations.map((conversation) => ({
           kind: "conversation" as const,
           key: conversation.key,
           time: messageTime(conversation.latestMessage),
           conversation,
-        })),
-      ].sort((a, b) => sortOrder === "newest" ? b.time - a.time : a.time - b.time),
-    [filtered, filteredConversations, sortOrder],
+            })),
+          ]
+        : []),
+    ],
+    [filtered, filteredConversations],
   );
   const platformCounts = useMemo(() => ({
     all: allMessages.filter((message) => message.type === "comment").length + allConversations.length,
@@ -830,7 +845,7 @@ export default function Home() {
               </label>
             </div>
             <div className="mb-4 hidden items-center justify-between md:flex">
-              <h2 className="text-lg font-semibold text-slate-900">Inbox <span className="ml-1 text-sm font-normal text-slate-500">{rows.length}</span></h2>
+              <h2 className="text-lg font-semibold text-slate-900">Inbox <span className="ml-1 text-sm font-normal text-slate-500">{filtered.length + filteredConversations.length}</span></h2>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400">
                   {loading ? "Updating..." : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}
@@ -858,6 +873,20 @@ export default function Home() {
                 </div>
               )}
               {rows.map((row) => {
+                if (row.kind === "heading") {
+                  return (
+                    <h3
+                      key={row.key}
+                      className="flex items-center gap-2 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500 first:pt-0"
+                    >
+                      {row.label}
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-slate-600">
+                        {row.count}
+                      </span>
+                      <span className="h-px flex-1 bg-slate-200" />
+                    </h3>
+                  );
+                }
                 if (row.kind === "conversation") {
                   const conversation = row.conversation;
                   return (
