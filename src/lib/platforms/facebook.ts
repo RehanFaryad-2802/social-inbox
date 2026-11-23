@@ -159,4 +159,40 @@ export const facebook: PlatformAdapter = {
     }
     throw new Error("This Facebook message cannot be replied to.");
   },
+
+  async performCommentAction(context, message, action) {
+    if (message.type !== "comment" || message.replyTarget?.kind !== "facebook-comment") {
+      throw new Error("This Facebook item is not a comment.");
+    }
+    const pages = await graphGet("me/accounts?fields=id,access_token", context.accessToken);
+    let lastError: unknown;
+    for (const page of pages.data ?? []) {
+      try {
+        if (action === "delete") {
+          const response = await fetch(
+            `https://graph.facebook.com/${graphVersion}/${message.replyTarget.id}?access_token=${encodeURIComponent(page.access_token)}`,
+            { method: "DELETE", cache: "no-store" },
+          );
+          const result = await response.json();
+          if (!response.ok || result.success === false) {
+            throw new Error(result.error?.message || "Facebook could not delete the comment.");
+          }
+        } else {
+          await graphPost(
+            action === "like"
+              ? `${message.replyTarget.id}/likes`
+              : message.replyTarget.id,
+            page.access_token,
+            action === "hide" ? { is_hidden: true } : {},
+          );
+        }
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Could not find a Facebook Page with permission for this action.");
+  },
 };

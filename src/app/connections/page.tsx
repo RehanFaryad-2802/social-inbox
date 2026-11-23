@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { signIn, useSession } from "next-auth/react";
+import { signIn, signOut, useSession } from "next-auth/react";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LoaderCircle, Unplug } from "lucide-react";
+import { ArrowLeft, LoaderCircle, LogOut, Unplug } from "lucide-react";
 import type { PlatformName } from "@/lib/platforms/types";
 import ThemeToggle from "@/components/theme-toggle";
 
@@ -174,6 +174,28 @@ export default function ConnectionsPage() {
             />
           </>
         )}
+
+        <section className="border-t border-[var(--border)] pt-6">
+          <h2 className="mb-3 text-lg font-semibold">Account</h2>
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center">
+            <div>
+              <p className="font-semibold">{session.user?.name || "Signed in"}</p>
+              <p className="text-sm text-[var(--muted)]">{session.user?.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Are you sure you want to sign out?")) {
+                  void signOut({ callbackUrl: "/" });
+                }
+              }}
+              className="inline-flex items-center gap-2 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)] sm:self-auto"
+            >
+              <LogOut className="h-4 w-4" />
+              Sign out
+            </button>
+          </div>
+        </section>
       </div>
     </main>
   );

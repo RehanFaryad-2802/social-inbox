@@ -174,4 +174,42 @@ export const instagram: PlatformAdapter = {
     }
     throw new Error("This Instagram message cannot be replied to.");
   },
+
+  async performCommentAction(context, message, action) {
+    if (message.type !== "comment" || message.replyTarget?.kind !== "instagram-comment") {
+      throw new Error("This Instagram item is not a comment.");
+    }
+    if (action === "like") {
+      throw new Error("Instagram does not allow liking comments through this API.");
+    }
+
+    const pages = await graphGet(
+      "me/accounts?fields=id,access_token,instagram_business_account{id}",
+      context.accessToken,
+    );
+    let lastError: unknown;
+    for (const page of pages.data ?? []) {
+      if (!page.instagram_business_account?.id) continue;
+      try {
+        if (action === "delete") {
+          const response = await fetch(
+            `https://graph.facebook.com/${graphVersion}/${message.replyTarget.id}?access_token=${encodeURIComponent(page.access_token)}`,
+            { method: "DELETE", cache: "no-store" },
+          );
+          const result = await response.json();
+          if (!response.ok || result.success === false) {
+            throw new Error(result.error?.message || "Instagram could not delete the comment.");
+          }
+        } else {
+          await graphPost(message.replyTarget.id, page.access_token, { hide: true });
+        }
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Could not find the Instagram Page connection for this comment.");
+  },
 };

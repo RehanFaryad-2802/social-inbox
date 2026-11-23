@@ -178,4 +178,31 @@ export const youtube: PlatformAdapter = {
       isMe: true,
     };
   },
+
+  async performCommentAction(context, message, action) {
+    if (message.type !== "comment" || message.replyTarget?.kind !== "youtube-comment") {
+      throw new Error("This YouTube item is not a comment.");
+    }
+    if (action === "like") {
+      throw new Error("YouTube does not provide a comment-like action in this API.");
+    }
+
+    const url = action === "delete"
+      ? "https://www.googleapis.com/youtube/v3/comments"
+      : "https://www.googleapis.com/youtube/v3/comments/setModerationStatus";
+    const query = new URLSearchParams(
+      action === "delete"
+        ? { id: message.replyTarget.id }
+        : { id: message.replyTarget.id, moderationStatus: "heldForReview" },
+    );
+    const response = await fetch(`${url}?${query.toString()}`, {
+      method: action === "delete" ? "DELETE" : "POST",
+      headers: { Authorization: `Bearer ${context.accessToken}` },
+      cache: "no-store",
+    });
+    const result = response.status === 204 ? null : await response.json();
+    if (!response.ok) {
+      throw new Error(result?.error?.message || `YouTube could not ${action} the comment.`);
+    }
+  },
 };

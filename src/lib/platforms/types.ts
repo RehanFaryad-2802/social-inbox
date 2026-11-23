@@ -19,6 +19,10 @@ export type InboxMessage = {
   text: string;
   time: string;
   link: string;
+  isRead?: boolean;
+  isDone?: boolean;
+  isStarred?: boolean;
+  isReplied?: boolean;
   replies?: InboxReply[];
   replyTarget?: {
     kind: "youtube-comment" | "facebook-comment" | "facebook-dm" | "instagram-comment" | "instagram-dm";
@@ -37,4 +41,9 @@ export type PlatformAdapter = {
   connect(): string;
   fetchMessages(context: AccountContext): Promise<InboxMessage[]>;
   reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply | void>;
+  performCommentAction?(
+    context: AccountContext,
+    message: InboxMessage,
+    action: "hide" | "delete" | "like",
+  ): Promise<void>;
 };

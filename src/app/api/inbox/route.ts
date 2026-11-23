@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 type PlatformError = {
   platform: PlatformName;
@@ -25,6 +26,7 @@ export async function GET() {
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
+  let stateError: string | undefined;
 
   const jobs: Array<{
     platform: PlatformName;
@@ -54,6 +56,40 @@ export async function GET() {
     }),
   );
 
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data: states, error } = await supabase
+      .from("inbox_message_state")
+      .select("platform,message_id,is_read,is_done,is_starred,is_replied")
+      .eq("user_id", userId);
+    if (error) throw error;
+
+    const stateByMessage = new Map(
+      (states ?? []).map((state) => [
+        `${state.platform}:${state.message_id}`,
+        state,
+      ]),
+    );
+    for (const message of messages) {
+      const state = stateByMessage.get(`${message.platform}:${message.id}`);
+      message.isRead = state?.is_read ?? false;
+      message.isDone = state?.is_done ?? false;
+      message.isStarred = state?.is_starred ?? false;
+      message.isReplied = state?.is_replied ?? false;
+    }
+  } catch (error) {
+    stateError =
+      error instanceof Error
+        ? `Read status is unavailable. Run the inbox state SQL migration. (${error.message})`
+        : "Read status is unavailable. Run the inbox state SQL migration.";
+    for (const message of messages) {
+      message.isRead = false;
+      message.isDone = false;
+      message.isStarred = false;
+      message.isReplied = false;
+    }
+  }
+
   messages.sort((a, b) => {
     const aTime = Date.parse(a.time) || 0;
     const bTime = Date.parse(b.time) || 0;
@@ -65,6 +101,7 @@ export async function GET() {
       messages,
       connected: [...new Set(connected)],
       errors,
+      stateError,
     },
     { headers: { "Cache-Control": "no-store" } },
   );
