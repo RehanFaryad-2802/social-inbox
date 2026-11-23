@@ -22,6 +22,10 @@ import {
   X,
 } from "lucide-react";
 import type { InboxMessage, InboxReply, PlatformName } from "@/lib/platforms/types";
+import Avatar from "@/components/avatar";
+import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
+import ConversationRow from "@/components/conversation-row";
+import PlatformIcon from "@/components/platform-icon";
 import ThemeToggle from "@/components/theme-toggle";
 
 type InboxResponse = {
@@ -45,6 +49,9 @@ type StatusFilter = "inbox" | "starred" | "done";
 type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
+type InboxRow =
+  | { kind: "comment"; key: string; time: number; message: InboxMessage }
+  | { kind: "conversation"; key: string; time: number; conversation: DmConversation };
 
 const platformFilters: PlatformFilter[] = ["all", "youtube", "facebook", "instagram"];
 const typeFilters: TypeFilter[] = ["all", "comment", "dm"];
@@ -57,14 +64,51 @@ const dateFilters: Array<{ value: DateFilter; label: string }> = [
   { value: "30days", label: "30 days" },
 ];
 
-function PlatformIcon({ platform, className = "h-4 w-4" }: { platform: PlatformName; className?: string }) {
-  if (platform === "youtube") {
-    return <span className={`${className} inline-flex items-center justify-center rounded-sm bg-red-600 text-[8px] font-bold text-white`}>YT</span>;
+function messageTime(message: InboxMessage) {
+  return Date.parse(message.time) || 0;
+}
+
+function isUnreadMessage(message: InboxMessage) {
+  return !message.isRead && !(message.type === "dm" && message.senderName === "You");
+}
+
+function groupDirectMessages(messages: InboxMessage[]): DmConversation[] {
+  const groups = new Map<string, InboxMessage[]>();
+  for (const message of messages) {
+    if (message.type !== "dm") continue;
+    const target = message.replyTarget?.id ?? "";
+    const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
+    const identity = recipientId || message.link || message.senderName.toLocaleLowerCase();
+    const key = `${message.platform}:${identity}`;
+    groups.set(key, [...(groups.get(key) ?? []), message]);
   }
-  if (platform === "instagram") {
-    return <span className={`${className} inline-flex items-center justify-center rounded-md bg-gradient-to-br from-purple-600 via-pink-500 to-orange-400 text-[9px] font-bold text-white`}>IG</span>;
-  }
-  return <span className={`${className} inline-flex items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white`}>f</span>;
+
+  return [...groups.entries()].map(([key, conversationMessages]) => {
+    const orderedMessages = [...conversationMessages].sort((a, b) => messageTime(a) - messageTime(b));
+    const latestMessage = orderedMessages[orderedMessages.length - 1];
+    const participantMessage = [...orderedMessages]
+      .reverse()
+      .find((message) => message.senderName !== "You");
+    return {
+      key,
+      platform: latestMessage.platform,
+      messages: orderedMessages,
+      latestMessage,
+      senderName: participantMessage?.senderName || "Unknown user",
+      senderPhoto: participantMessage?.senderPhoto || "",
+      unreadCount: orderedMessages.filter(isUnreadMessage).length,
+      isStarred: orderedMessages.some((message) => message.isStarred),
+      isDone: orderedMessages.some((message) => message.isDone),
+      isReplied: orderedMessages.some((message) => message.isReplied),
+    };
+  });
+}
+
+function conversationSearchMatches(conversation: DmConversation, query: string) {
+  return (
+    conversation.senderName.toLocaleLowerCase().includes(query) ||
+    conversation.messages.some((message) => message.text.toLocaleLowerCase().includes(query))
+  );
 }
 
 export default function Home() {
@@ -87,6 +131,7 @@ export default function Home() {
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const [selectedMessageKey, setSelectedMessageKey] = useState("");
+  const [selectedConversationKey, setSelectedConversationKey] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
   const [replyText, setReplyText] = useState<Record<string, string>>({});
@@ -96,7 +141,8 @@ export default function Home() {
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({});
   const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({});
 
-  async function updateMessageState(message: InboxMessage, action: StateAction) {
+  const updateMessagesState = useCallback(async (messages: InboxMessage[], action: StateAction) => {
+    if (messages.length === 0) return;
     const field =
       action === "star" || action === "unstar"
         ? "isStarred"
@@ -107,12 +153,20 @@ export default function Home() {
             : "isRead";
     const nextValue =
       action === "star" || action === "done" || action === "replied" || action === "read";
-    const previousValue = message[field] ?? false;
+    const itemKeys = new Set(
+      messages.map((message) => `${message.platform}:${message.id}`),
+    );
+    const previousValues = new Map(
+      messages.map((message) => [
+        `${message.platform}:${message.id}`,
+        message[field] ?? false,
+      ]),
+    );
     setData((current) =>
       current && {
         ...current,
         messages: current.messages.map((item) =>
-          item.platform === message.platform && item.id === message.id
+          itemKeys.has(`${item.platform}:${item.id}`)
             ? { ...item, [field]: nextValue }
             : item,
         ),
@@ -125,7 +179,10 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          items: [{ platform: message.platform, id: message.id }],
+          items: messages.map((message) => ({
+            platform: message.platform,
+            id: message.id,
+          })),
         }),
       });
       const result = await response.json();
@@ -135,93 +192,46 @@ export default function Home() {
         current && {
           ...current,
           messages: current.messages.map((item) =>
-            item.platform === message.platform && item.id === message.id
-              ? { ...item, [field]: previousValue }
+            itemKeys.has(`${item.platform}:${item.id}`)
+              ? {
+                  ...item,
+                  [field]: previousValues.get(`${item.platform}:${item.id}`) ?? false,
+                }
               : item,
           ),
         },
       );
       setStateActionError(error instanceof Error ? error.message : "Could not save inbox status.");
     }
+  }, []);
+
+  const updateMessageState = useCallback(async (message: InboxMessage, action: StateAction) => {
+    await updateMessagesState([message], action);
+  }, [updateMessagesState]);
+
+  async function markMessagesAsRead(messages: InboxMessage[]) {
+    await updateMessagesState(messages.filter(isUnreadMessage), "read");
   }
 
   async function markAsRead(message: InboxMessage) {
-    if (message.isRead) return;
-    setData((current) =>
-      current && {
-        ...current,
-        messages: current.messages.map((item) =>
-          item.platform === message.platform && item.id === message.id
-            ? { ...item, isRead: true }
-            : item,
-        ),
-      },
-    );
-    setStateActionError("");
-    try {
-      const response = await fetch("/api/inbox/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "read",
-          items: [{ platform: message.platform, id: message.id }],
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not save read status.");
-    } catch (error) {
-      setData((current) =>
-        current && {
-          ...current,
-          messages: current.messages.map((item) =>
-            item.platform === message.platform && item.id === message.id
-              ? { ...item, isRead: false }
-              : item,
-          ),
-        },
-      );
-      setStateActionError(error instanceof Error ? error.message : "Could not save read status.");
-    }
+    if (isUnreadMessage(message)) await markMessagesAsRead([message]);
+  }
+
+  async function openConversation(conversation: DmConversation) {
+    setSelectedConversationKey(conversation.key);
+    setSelectedMessageKey("");
+    await markMessagesAsRead(conversation.messages);
+  }
+
+  async function updateConversationState(
+    conversation: DmConversation,
+    action: StateAction,
+  ) {
+    await updateMessagesState(conversation.messages, action);
   }
 
   async function markAllAsRead() {
-    const unread = allMessages.filter((message) => !message.isRead);
-    if (unread.length === 0) return;
-    setData((current) =>
-      current && {
-        ...current,
-        messages: current.messages.map((message) => ({ ...message, isRead: true })),
-      },
-    );
-    setStateActionError("");
-    try {
-      const response = await fetch("/api/inbox/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: unread.map((message) => ({
-            platform: message.platform,
-            id: message.id,
-          })),
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not mark all items as read.");
-    } catch (error) {
-      setData((current) =>
-        current && {
-          ...current,
-          messages: current.messages.map((message) =>
-            unread.some(
-              (item) => item.platform === message.platform && item.id === message.id,
-            )
-              ? { ...message, isRead: false }
-              : message,
-          ),
-        },
-      );
-      setStateActionError(error instanceof Error ? error.message : "Could not mark all items as read.");
-    }
+    await markMessagesAsRead(allMessages);
   }
 
   const loadInbox = useCallback(async () => {
@@ -283,8 +293,12 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, []);
 
-  async function sendReply(message: InboxMessage) {
-    const key = `${message.platform}-${message.id}`;
+  async function sendReply(
+    message: InboxMessage,
+    composerKey = `${message.platform}-${message.id}`,
+    conversation?: DmConversation,
+  ) {
+    const key = composerKey;
     const text = replyText[key]?.trim();
     if (!text) return;
 
@@ -323,7 +337,27 @@ export default function Home() {
         }));
         setOpenReplies((current) => ({ ...current, [key]: true }));
       } else {
-        await loadInbox();
+        const sentMessage: InboxMessage = {
+          id: `local-${Date.now()}`,
+          platform: message.platform,
+          type: "dm",
+          senderName: "You",
+          senderPhoto: session?.user?.image || "",
+          text,
+          time: new Date().toISOString(),
+          link: message.link,
+          isRead: true,
+          isDone: conversation?.isDone ?? message.isDone,
+          isStarred: conversation?.isStarred ?? message.isStarred,
+          isReplied: true,
+          replyTarget: message.replyTarget,
+        };
+        setData((current) =>
+          current && {
+            ...current,
+            messages: [...current.messages, sentMessage],
+          },
+        );
       }
     } catch (error) {
       setReplyStatus((current) => ({
@@ -391,57 +425,132 @@ export default function Home() {
   }
 
   const allMessages = useMemo(() => data?.messages ?? [], [data?.messages]);
+  const allConversations = useMemo(
+    () => groupDirectMessages(allMessages),
+    [allMessages],
+  );
+  const activeConversation = useMemo(
+    () => allConversations.find((conversation) => conversation.key === selectedConversationKey),
+    [allConversations, selectedConversationKey],
+  );
   const platformMessages = useMemo(
     () => allMessages.filter((message) => platformFilter === "all" || message.platform === platformFilter),
     [allMessages, platformFilter],
   );
+  const platformComments = useMemo(
+    () => platformMessages.filter((message) => message.type === "comment"),
+    [platformMessages],
+  );
+  const platformConversations = useMemo(
+    () => allConversations.filter(
+      (conversation) => platformFilter === "all" || conversation.platform === platformFilter,
+    ),
+    [allConversations, platformFilter],
+  );
+  const cutoff = useMemo(() => {
+    const now = new Date(currentTime);
+    if (dateFilter === "today") {
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    }
+    if (dateFilter === "7days") return now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    if (dateFilter === "30days") return now.getTime() - 30 * 24 * 60 * 60 * 1000;
+    return undefined;
+  }, [currentTime, dateFilter]);
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
-    const now = new Date(currentTime);
-    const cutoff = dateFilter === "today"
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-      : dateFilter === "7days"
-      ? now.getTime() - 7 * 24 * 60 * 60 * 1000
-      : dateFilter === "30days"
-        ? now.getTime() - 30 * 24 * 60 * 60 * 1000
-        : undefined;
-    return platformMessages.filter(
+    return platformComments.filter(
       (message) =>
-      (statusFilter === "inbox" ? !message.isDone : statusFilter === "done" ? message.isDone : message.isStarred) &&
-        (typeFilter === "all" || message.type === typeFilter) &&
-        (readFilter === "all" || !message.isRead) &&
-      (cutoff === undefined || (Date.parse(message.time) || 0) >= cutoff) &&
+        typeFilter !== "dm" &&
+        (statusFilter === "inbox"
+          ? !message.isDone
+          : statusFilter === "done"
+            ? message.isDone
+            : message.isStarred) &&
+        (readFilter === "all" || isUnreadMessage(message)) &&
+        (cutoff === undefined || messageTime(message) >= cutoff) &&
         (!query ||
           message.senderName.toLocaleLowerCase().includes(query) ||
           message.text.toLocaleLowerCase().includes(query)),
     ).sort((a, b) => {
-      const difference = (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0);
+      const difference = messageTime(a) - messageTime(b);
       return sortOrder === "newest" ? -difference : difference;
     });
-  }, [currentTime, dateFilter, platformMessages, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
+  }, [cutoff, platformComments, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
+  const filteredConversations = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    return platformConversations.filter(
+      (conversation) =>
+        typeFilter !== "comment" &&
+        (statusFilter === "inbox"
+          ? !conversation.isDone
+          : statusFilter === "done"
+            ? conversation.isDone
+            : conversation.isStarred) &&
+        (readFilter === "all" || conversation.unreadCount > 0) &&
+        (cutoff === undefined || messageTime(conversation.latestMessage) >= cutoff) &&
+        (!query || conversationSearchMatches(conversation, query)),
+    ).sort((a, b) => {
+      const difference = messageTime(a.latestMessage) - messageTime(b.latestMessage);
+      return sortOrder === "newest" ? -difference : difference;
+    });
+  }, [cutoff, platformConversations, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
+  const rows = useMemo<InboxRow[]>(
+    () =>
+      [
+        ...filtered.map((message) => ({
+          kind: "comment" as const,
+          key: `${message.platform}-${message.id}`,
+          time: messageTime(message),
+          message,
+        })),
+        ...filteredConversations.map((conversation) => ({
+          kind: "conversation" as const,
+          key: conversation.key,
+          time: messageTime(conversation.latestMessage),
+          conversation,
+        })),
+      ].sort((a, b) => sortOrder === "newest" ? b.time - a.time : a.time - b.time),
+    [filtered, filteredConversations, sortOrder],
+  );
   const platformCounts = useMemo(() => ({
-    all: allMessages.length,
-    youtube: allMessages.filter((message) => message.platform === "youtube").length,
-    facebook: allMessages.filter((message) => message.platform === "facebook").length,
-    instagram: allMessages.filter((message) => message.platform === "instagram").length,
-  }), [allMessages]);
+    all: allMessages.filter((message) => message.type === "comment").length + allConversations.length,
+    youtube:
+      allMessages.filter((message) => message.type === "comment" && message.platform === "youtube").length +
+      allConversations.filter((conversation) => conversation.platform === "youtube").length,
+    facebook:
+      allMessages.filter((message) => message.type === "comment" && message.platform === "facebook").length +
+      allConversations.filter((conversation) => conversation.platform === "facebook").length,
+    instagram:
+      allMessages.filter((message) => message.type === "comment" && message.platform === "instagram").length +
+      allConversations.filter((conversation) => conversation.platform === "instagram").length,
+  }), [allConversations, allMessages]);
   const typeCounts = useMemo(() => ({
-    all: platformMessages.length,
-    comment: platformMessages.filter((message) => message.type === "comment").length,
-    dm: platformMessages.filter((message) => message.type === "dm").length,
-  }), [platformMessages]);
+    all: platformComments.length + platformConversations.length,
+    comment: platformComments.length,
+    dm: platformConversations.length,
+  }), [platformComments, platformConversations]);
   const readCounts = useMemo(() => ({
-    all: platformMessages.length,
-    unread: platformMessages.filter((message) => !message.isRead).length,
-  }), [platformMessages]);
+    all: platformComments.length + platformConversations.length,
+    unread:
+      platformComments.filter(isUnreadMessage).length +
+      platformConversations.filter((conversation) => conversation.unreadCount > 0).length,
+  }), [platformComments, platformConversations]);
   const statusCounts = useMemo(() => ({
-    inbox: platformMessages.filter((message) => !message.isDone).length,
-    starred: platformMessages.filter((message) => message.isStarred).length,
-    done: platformMessages.filter((message) => message.isDone).length,
-  }), [platformMessages]);
+    inbox:
+      platformComments.filter((message) => !message.isDone).length +
+      platformConversations.filter((conversation) => !conversation.isDone).length,
+    starred:
+      platformComments.filter((message) => message.isStarred).length +
+      platformConversations.filter((conversation) => conversation.isStarred).length,
+    done:
+      platformComments.filter((message) => message.isDone).length +
+      platformConversations.filter((conversation) => conversation.isDone).length,
+  }), [platformComments, platformConversations]);
   const unreadCount = useMemo(
-    () => allMessages.filter((message) => !message.isRead).length,
-    [allMessages],
+    () =>
+      allMessages.filter((message) => message.type === "comment" && isUnreadMessage(message)).length +
+      allConversations.reduce((count, conversation) => count + conversation.unreadCount, 0),
+    [allConversations, allMessages],
   );
   const todayCount = useMemo(() => {
     const now = new Date(currentTime);
@@ -470,6 +579,7 @@ export default function Home() {
         searchInputRef.current?.focus();
         return;
       }
+      if (selectedConversationKey) return;
       if (filtered.length === 0) return;
       const currentIndex = filtered.findIndex(
         (message) => `${message.platform}-${message.id}` === selectedMessageKey,
@@ -496,7 +606,7 @@ export default function Home() {
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [filtered, selectedMessageKey]);
+  }, [filtered, selectedConversationKey, selectedMessageKey, updateMessageState]);
 
   if (status === "loading") {
     return <main className="grid min-h-screen place-items-center text-sm text-slate-500">Loading...</main>;
@@ -637,6 +747,35 @@ export default function Home() {
           </aside>
 
           <section className="min-w-0">
+            {activeConversation ? (
+              <ConversationChat
+                conversation={activeConversation}
+                savedReplies={savedReplies}
+                replyText={replyText[activeConversation.key] ?? ""}
+                isSending={replying[activeConversation.key] ?? false}
+                replyStatus={replyStatus[activeConversation.key] ?? ""}
+                stateError={stateActionError}
+                onBack={() => setSelectedConversationKey(null)}
+                onReplyTextChange={(text) => {
+                  setReplyText((current) => ({ ...current, [activeConversation.key]: text }));
+                  setReplyStatus((current) => ({ ...current, [activeConversation.key]: "" }));
+                }}
+                onSend={() => void sendReply(
+                  activeConversation.latestMessage,
+                  activeConversation.key,
+                  activeConversation,
+                )}
+                onToggleStar={() => void updateConversationState(
+                  activeConversation,
+                  activeConversation.isStarred ? "unstar" : "star",
+                )}
+                onToggleDone={() => void updateConversationState(
+                  activeConversation,
+                  activeConversation.isDone ? "undone" : "done",
+                )}
+              />
+            ) : (
+              <>
             <div className="mb-3 grid grid-cols-3 gap-2">
               <Stat label="Today" value={todayCount} />
               <Stat label="Unread" value={unreadCount} />
@@ -691,7 +830,7 @@ export default function Home() {
               </label>
             </div>
             <div className="mb-4 hidden items-center justify-between md:flex">
-              <h2 className="text-lg font-semibold text-slate-900">Inbox <span className="ml-1 text-sm font-normal text-slate-500">{filtered.length}</span></h2>
+              <h2 className="text-lg font-semibold text-slate-900">Inbox <span className="ml-1 text-sm font-normal text-slate-500">{rows.length}</span></h2>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400">
                   {loading ? "Updating..." : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}
@@ -718,26 +857,42 @@ export default function Home() {
                   ))}
                 </div>
               )}
-              {filtered.map((message) => (
+              {rows.map((row) => {
+                if (row.kind === "conversation") {
+                  const conversation = row.conversation;
+                  return (
+                    <ConversationRow
+                      key={row.key}
+                      conversation={conversation}
+                      onOpen={() => void openConversation(conversation)}
+                      onToggleStar={() => void updateConversationState(
+                        conversation,
+                        conversation.isStarred ? "unstar" : "star",
+                      )}
+                      onToggleDone={() => void updateConversationState(
+                        conversation,
+                        conversation.isDone ? "undone" : "done",
+                      )}
+                    />
+                  );
+                }
+
+                const message = row.message;
+                const unread = isUnreadMessage(message);
+                return (
                 <article
-                  key={`${message.platform}-${message.id}`}
+                  key={row.key}
                   ref={(element) => {
                     const key = `${message.platform}-${message.id}`;
                     if (element) messageElements.current.set(key, element);
                     else messageElements.current.delete(key);
                   }}
                   onClick={() => void markAsRead(message)}
-                  className={`rounded-xl border bg-white p-2.5 shadow-sm ${selectedMessageKey === `${message.platform}-${message.id}` ? "ring-2 ring-blue-400" : ""} ${message.isRead ? "border-slate-200" : "border-slate-300"}`}
+                  className={`rounded-xl border bg-white p-2.5 shadow-sm ${selectedMessageKey === `${message.platform}-${message.id}` ? "ring-2 ring-blue-400" : ""} ${unread ? "border-slate-300" : "border-slate-200"}`}
                 >
                   <div className="flex gap-2.5">
-                    {!message.isRead && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
-                    {message.senderPhoto ? (
-                      <img src={message.senderPhoto} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
-                    ) : (
-                      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-slate-100">
-                        <PlatformIcon platform={message.platform} />
-                      </div>
-                    )}
+                    {unread && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
+                    <Avatar name={message.senderName} src={message.senderPhoto} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -881,13 +1036,7 @@ export default function Home() {
                             <div className="mt-2 space-y-2 border-l-2 border-slate-100 pl-3">
                               {message.replies?.map((reply) => (
                                 <div key={reply.id} className="flex gap-2.5">
-                                  {reply.senderPhoto ? (
-                                    <img src={reply.senderPhoto} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
-                                  ) : (
-                                    <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600">
-                                      {reply.senderName.slice(0, 1).toUpperCase()}
-                                    </div>
-                                  )}
+                                  <Avatar name={reply.senderName} src={reply.senderPhoto} className="h-7 w-7 text-[10px]" />
                                   <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span className="text-sm font-semibold text-slate-800">{reply.senderName}</span>
@@ -1002,9 +1151,10 @@ export default function Home() {
                     </div>
                   </div>
                 </article>
-              ))}
+                );
+              })}
 
-              {!loading && filtered.length === 0 && (
+              {!loading && rows.length === 0 && (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
                   <MessageCircle className="mx-auto h-8 w-8 text-slate-400" />
                   <p className="mt-3 text-sm font-semibold text-slate-700">No messages here yet</p>
@@ -1015,6 +1165,8 @@ export default function Home() {
             <p className="mt-4 text-center text-[11px] text-slate-400">
               Shortcuts: / search · j/k navigate · r reply · e mark done
             </p>
+              </>
+            )}
           </section>
         </div>
       </div>
