@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import ThemeToggle from "@/components/theme-toggle";
 
 export default function AppNavigation({ email }: { email?: string | null }) {
@@ -15,19 +15,6 @@ export default function AppNavigation({ email }: { email?: string | null }) {
     { href: "/connections", label: "Connections", icon: "Link" },
     { href: "/settings", label: "Settings", icon: "Settings" },
   ];
-
-  // Initialize mobile state on mount
-  useEffect(() => {
-    setMobileOpen(window.innerWidth < 640);
-  }, []);
-
-  useEffect(() => {
-    const handleResize = () => {
-      setMobileOpen(window.innerWidth < 640);
-    };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
 
   return (
     <div>
@@ -63,12 +50,11 @@ export default function AppNavigation({ email }: { email?: string | null }) {
       </header>
 
       {/* Mobile bottom navigation - visible on mobile */}
-      {window.innerWidth < 640 && (
-        <nav
-          className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-lg mobile-nav-height"
-          aria-label="Main navigation"
-        >
-          <div className="flex items-center justify-around px-2 py-1">
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-lg mobile-nav-height sm:hidden"
+        aria-label="Main navigation"
+      >
+        <div className="flex items-center justify-around px-2 py-1">
             {tabs.map((tab) => {
               const active = pathname === tab.href;
               return (
@@ -93,18 +79,16 @@ export default function AppNavigation({ email }: { email?: string | null }) {
                     <path d="M3 3v18"></path>
                     <path d="M21 3v18"></path>
                     <path d="M3 15h18"></path>
-                  </path>
-                </svg>
-                <span className="capitalize text-xs/{active ? "font-medium" : "text-slate-500"}">{tab.label}</span>
-              </button>
+                  </svg>
+                  <span className={`capitalize text-xs ${active ? "font-medium" : "text-slate-500"}`}>{tab.label}</span>
+                </Link>
+              );
             })}
-          </div>
-        </nav>
-      )}
+        </div>
+      </nav>
 
       {/* Desktop navigation - visible on larger screens */}
-      {window.innerWidth >= 640 && (
-        <nav className="flex items-center gap-2 sm:flex" aria-label="Main navigation">
+      <nav className="hidden items-center gap-2 sm:flex" aria-label="Main navigation">
           {tabs.map((tab) => {
             const active = pathname === tab.href;
             return (
@@ -137,12 +121,11 @@ export default function AppNavigation({ email }: { email?: string | null }) {
               </Link>
             );
           })}
-        </nav>
-      )}
+      </nav>
 
       {/* Full-screen mobile menu when opened */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 bg-white/90 backdrop-blur-sm left-0 transform translate-x-full duration-300 ease-out sm:transform-none">
+        <div className="fixed inset-0 z-50 bg-white/90 backdrop-blur-sm left-0 duration-300 ease-out">
           <div className="h-full w-full flex flex-col pt-20 px-4 sm:px-6">
             <button
               onClick={() => setMobileOpen(false)}

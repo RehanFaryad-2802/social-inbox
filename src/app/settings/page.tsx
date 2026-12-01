@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { ArrowLeft, Moon, Sun, Trash2 } from "lucide-react";
 import type { AppSettings } from "@/lib/app-settings";
 import { clearClientCache } from "@/lib/client-cache";
 import ThemeToggle from "@/components/theme-toggle";
@@ -210,11 +210,9 @@ export default function SettingsPage() {
                 <select
                   className={selectClass}
                   value={settings.refreshIntervalMinutes}
-                  onChange={(event) =>
-                    update({
-                      refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"],
-                    )}
-                  }
+                  onChange={(event) => update({
+                    refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"],
+                  })}
                   disabled={saving || !storageAvailable}
                 >
                   <option value={0}>Off</option>
