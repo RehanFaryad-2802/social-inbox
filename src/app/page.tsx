@@ -639,6 +639,7 @@ export default function Home() {
           <nav className="mt-6 flex gap-4 text-sm text-slate-500">
             <Link href="/privacy" className="hover:text-slate-900">Privacy Policy</Link>
             <Link href="/terms" className="hover:text-slate-900">Terms of Service</Link>
+            <Link href="/data-deletion" className="hover:text-slate-900">Data Deletion</Link>
           </nav>
         </section>
       </main>
@@ -1202,6 +1203,7 @@ export default function Home() {
       <footer className="mx-auto flex w-full max-w-6xl gap-4 px-4 pb-6 text-xs text-slate-500">
         <Link href="/privacy" className="hover:text-slate-900">Privacy Policy</Link>
         <Link href="/terms" className="hover:text-slate-900">Terms of Service</Link>
+        <Link href="/data-deletion" className="hover:text-slate-900">Data Deletion</Link>
       </footer>
     </main>
   );
