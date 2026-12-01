@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { deleteConnectedAccount } from "@/lib/connected-accounts";
 import { getAccounts } from "@/lib/platforms/accounts";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 const connectionPlatforms = ["youtube", "facebook", "instagram"] as const;
 type ConnectionPlatform = (typeof connectionPlatforms)[number];
@@ -74,6 +75,19 @@ export async function DELETE(request: Request) {
 
   try {
     await deleteConnectedAccount(session.user.id, accountPlatform);
+    const supabase = getSupabaseAdmin();
+    const { error: cacheError } = await supabase
+      .from("social_inbox_cache_items")
+      .delete()
+      .eq("user_id", session.user.id)
+      .eq("platform", body.platform);
+    if (cacheError) throw new Error(`Disconnected the account, but its cached data could not be removed. (${cacheError.message})`);
+    const { error: syncError } = await supabase
+      .from("social_inbox_cache_sync")
+      .delete()
+      .eq("user_id", session.user.id)
+      .eq("platform", body.platform);
+    if (syncError) throw new Error(`Disconnected the account, but its cache sync data could not be removed. (${syncError.message})`);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(

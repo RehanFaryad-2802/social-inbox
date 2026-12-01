@@ -3,6 +3,7 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import type { ThemeChoice } from "@/components/theme-provider";
+import { useSession } from "next-auth/react";
 
 const choices: Array<{ value: ThemeChoice; label: string }> = [
   { value: "light", label: "Light" },
@@ -12,7 +13,26 @@ const choices: Array<{ value: ThemeChoice; label: string }> = [
 
 export default function ThemeToggle() {
   const { theme, setTheme } = useTheme();
+  const { status } = useSession();
   const Icon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
+
+  async function changeTheme(value: ThemeChoice) {
+    setTheme(value);
+    if (status !== "authenticated") return;
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theme: value }),
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error || "Could not save your theme preference.");
+      }
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not save your theme preference.");
+    }
+  }
 
   return (
     <label className="inline-flex h-10 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-sm text-[var(--foreground)]">
@@ -21,7 +41,7 @@ export default function ThemeToggle() {
       <select
         aria-label="Theme"
         value={theme}
-        onChange={(event) => setTheme(event.target.value as ThemeChoice)}
+        onChange={(event) => void changeTheme(event.target.value as ThemeChoice)}
         className="cursor-pointer bg-transparent text-sm text-[var(--foreground)] outline-none"
       >
         {choices.map((choice) => (

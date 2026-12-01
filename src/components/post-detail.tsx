@@ -40,6 +40,10 @@ export default function PostDetail({
   onRefreshMedia,
   onUpdateComment,
   onRemoveComment,
+  loadingComments,
+  hasMoreComments,
+  loadingMoreComments,
+  onLoadMoreComments,
 }: {
   post: SocialPost;
   comments: InboxMessage[];
@@ -47,6 +51,10 @@ export default function PostDetail({
   onRefreshMedia: (post: SocialPost) => Promise<SocialPost | null>;
   onUpdateComment: (message: InboxMessage) => void;
   onRemoveComment: (message: InboxMessage) => void;
+  loadingComments: boolean;
+  hasMoreComments: boolean;
+  loadingMoreComments: boolean;
+  onLoadMoreComments: () => void;
 }) {
   const [mediaIndex, setMediaIndex] = useState(0);
   const [mediaError, setMediaError] = useState(false);
@@ -362,7 +370,11 @@ export default function PostDetail({
                 {actionError}
               </p>
             )}
-            {comments.length === 0 ? (
+            {comments.length === 0 && loadingComments ? (
+              <p role="status" className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
+                Loading comments...
+              </p>
+            ) : comments.length === 0 ? (
               <p className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
                 No comments found for this post.
               </p>
@@ -447,6 +459,16 @@ export default function PostDetail({
                                 </div>
                               </div>
                             ))}
+                            {hasMoreComments && (
+                              <button
+                                type="button"
+                                onClick={onLoadMoreComments}
+                                disabled={loadingMoreComments}
+                                className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)] disabled:opacity-50"
+                              >
+                                {loadingMoreComments ? "Loading..." : "Load more comments"}
+                              </button>
+                            )}
                           </div>
                         )}
                         {replyOpen[message.id] && (

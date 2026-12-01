@@ -1,9 +1,16 @@
+import { after } from "next/server";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms";
+import {
+  readCacheSync,
+  readCachedItems,
+  writeCachedItems,
+  writeCacheSync,
+} from "@/lib/server-cache";
 import type { PlatformName, SocialPost } from "@/lib/platforms/types";
 
 type PostsResponse = {
@@ -11,9 +18,18 @@ type PostsResponse = {
   connected: PlatformName[];
   errors: Array<{ platform: PlatformName; message: string; reconnect?: boolean }>;
   nextCursor: string | null;
+  lastUpdated: string;
+  cacheError?: string;
 };
 
-const responseCache = new Map<string, { expiresAt: number; response: PostsResponse }>();
+const jobs: Array<{
+  platform: PlatformName;
+  accountPlatform: "google" | "facebook" | "instagram";
+}> = [
+  { platform: "youtube", accountPlatform: "google" },
+  { platform: "facebook", accountPlatform: "facebook" },
+  { platform: "instagram", accountPlatform: "instagram" },
+];
 
 function readCursor(value: string | null) {
   if (!value) return {};
@@ -36,6 +52,39 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "This account's posts could not be loaded.";
 }
 
+async function refreshFirstPostPage(userId: string) {
+  await Promise.all(jobs.map(async ({ platform, accountPlatform }) => {
+    try {
+      const accounts = await getAccounts(userId, accountPlatform);
+      const posts: SocialPost[] = [];
+      const cursors: Record<string, string> = {};
+      for (const account of accounts) {
+        const adapter = platforms[platform];
+        if (!adapter.fetchPosts) continue;
+        const result = await adapter.fetchPosts(account);
+        posts.push(...result.posts);
+        if (result.nextCursor) {
+          cursors[`${platform}:${account.providerAccountId}`] = result.nextCursor;
+        }
+      }
+      await writeCachedItems(
+        userId,
+        platform,
+        "posts",
+        posts.map((post) => ({ id: post.id, sortTime: post.publishedAt, data: post })),
+      );
+      await writeCacheSync(
+        userId,
+        platform,
+        "posts",
+        Object.keys(cursors).length ? JSON.stringify(cursors) : null,
+      );
+    } catch (error) {
+      console.error(`Background ${platform} post refresh failed:`, error);
+    }
+  }));
+}
+
 export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -47,30 +96,53 @@ export async function GET(request: Request) {
   try {
     cursor = readCursor(new URL(request.url).searchParams.get("cursor"));
   } catch (error) {
-    return NextResponse.json(
-      { error: getErrorMessage(error) },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: getErrorMessage(error) }, { status: 400 });
   }
-
-  const cacheKey = `${userId}:${JSON.stringify(cursor)}`;
   const refresh = new URL(request.url).searchParams.get("refresh") === "1";
-  const cached = responseCache.get(cacheKey);
-  if (!refresh && cached && cached.expiresAt > Date.now()) {
-    return NextResponse.json(cached.response, {
-      headers: { "Cache-Control": "private, max-age=60" },
-    });
-  }
-  if (cached && cached.expiresAt <= Date.now()) responseCache.delete(cacheKey);
+  let cacheError: string | undefined;
 
-  const jobs: Array<{
-    platform: PlatformName;
-    accountPlatform: "google" | "facebook" | "instagram";
-  }> = [
-    { platform: "youtube", accountPlatform: "google" },
-    { platform: "facebook", accountPlatform: "facebook" },
-    { platform: "instagram", accountPlatform: "instagram" },
-  ];
+  if (!refresh && Object.keys(cursor).length === 0) {
+    try {
+      const cachedRows = await readCachedItems<SocialPost>(userId, "posts", { limit: 1_000 });
+      if (cachedRows.length > 0) {
+        const byPlatform = new Map<PlatformName, SocialPost[]>();
+        for (const row of cachedRows) {
+          const platformPosts = byPlatform.get(row.platform) ?? [];
+          if (platformPosts.length < 25) platformPosts.push(row.item.data);
+          byPlatform.set(row.platform, platformPosts);
+        }
+        const cachedPosts = [...byPlatform.values()].flat()
+          .sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0));
+        const cachedSync = await readCacheSync(userId, "posts");
+        const nextCursor: Record<string, string> = {};
+        for (const sync of cachedSync) {
+          if (sync.cursor) Object.assign(nextCursor, readCursor(sync.cursor));
+        }
+        const syncTimes = cachedSync.map((row) => Date.parse(row.lastSyncedAt) || 0);
+        const oldestSync = Math.min(
+          ...(syncTimes.length
+            ? syncTimes
+            : cachedRows.map((row) => Date.parse(row.lastSyncedAt) || 0)),
+        );
+        if (Date.now() - oldestSync > 60_000 || !cachedSync.length) {
+          after(() => refreshFirstPostPage(userId));
+        }
+        const response: PostsResponse = {
+          posts: cachedPosts,
+          connected: [...byPlatform.keys()],
+          errors: [],
+          nextCursor: Object.keys(nextCursor).length ? JSON.stringify(nextCursor) : null,
+          lastUpdated: new Date(oldestSync).toISOString(),
+        };
+        return NextResponse.json(response, {
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+    } catch (error) {
+      cacheError = getErrorMessage(error);
+    }
+  }
+
   const posts: SocialPost[] = [];
   const connected: PlatformName[] = [];
   const errors: PostsResponse["errors"] = [];
@@ -117,20 +189,36 @@ export async function GET(request: Request) {
     connected: [...new Set(connected)],
     errors,
     nextCursor: Object.keys(nextCursor).length ? JSON.stringify(nextCursor) : null,
+    lastUpdated: new Date().toISOString(),
   };
-  responseCache.set(cacheKey, { expiresAt: Date.now() + 60_000, response });
-  if (responseCache.size > 100) {
-    for (const [key, item] of responseCache) {
-      if (item.expiresAt <= Date.now()) responseCache.delete(key);
-    }
-    while (responseCache.size > 100) {
-      const oldestKey = responseCache.keys().next().value;
-      if (!oldestKey) break;
-      responseCache.delete(oldestKey);
-    }
+  if (cacheError) response.cacheError = `Server cache could not be read: ${cacheError}`;
+
+  try {
+    await Promise.all(jobs.map(async ({ platform }) => {
+      const platformPosts = uniquePosts.filter((post) => post.platform === platform);
+      await writeCachedItems(
+        userId,
+        platform,
+        "posts",
+        platformPosts.map((post) => ({ id: post.id, sortTime: post.publishedAt, data: post })),
+      );
+      if (Object.keys(cursor).length === 0) {
+        const platformCursors = Object.fromEntries(
+          Object.entries(nextCursor).filter(([key]) => key.startsWith(`${platform}:`)),
+        );
+        await writeCacheSync(
+          userId,
+          platform,
+          "posts",
+          Object.keys(platformCursors).length ? JSON.stringify(platformCursors) : null,
+        );
+      }
+    }));
+  } catch (error) {
+    response.cacheError = `Posts loaded, but the server cache could not be updated: ${getErrorMessage(error)}`;
   }
 
   return NextResponse.json(response, {
-    headers: { "Cache-Control": "private, max-age=60" },
+    headers: { "Cache-Control": "private, no-store" },
   });
 }

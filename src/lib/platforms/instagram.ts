@@ -164,7 +164,7 @@ export const instagram: PlatformAdapter = {
       const query = new URLSearchParams({
         fields:
           "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}",
-        limit: "10",
+        limit: "25",
       });
       if (cursorByAccount[instagramAccount.id]) {
         query.set("after", cursorByAccount[instagramAccount.id]);

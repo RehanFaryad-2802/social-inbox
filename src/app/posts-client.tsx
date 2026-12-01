@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { AlertCircle, Heart, MessageCircle, RefreshCw } from "lucide-react";
 import Image from "next/image";
@@ -9,6 +9,8 @@ import AppNavigation from "@/components/app-navigation";
 import AuthButtons from "@/components/auth-buttons";
 import PostDetail from "@/components/post-detail";
 import PlatformIcon from "@/components/platform-icon";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
 type PostsResponse = {
@@ -16,12 +18,15 @@ type PostsResponse = {
   connected: PlatformName[];
   errors: Array<{ platform: PlatformName; message: string; reconnect?: boolean }>;
   nextCursor: string | null;
+  lastUpdated?: string;
+  cacheError?: string;
 };
 
 type InboxResponse = {
   messages: InboxMessage[];
   errors: Array<{ platform: PlatformName; message: string; kind?: "notice" }>;
   stateError?: string;
+  nextCursor?: string | null;
 };
 
 type PlatformFilter = "all" | PlatformName;
@@ -48,6 +53,7 @@ export default function PostsClient({
   initialPost: { id: string; platform: PlatformName } | null;
 }) {
   const { data: session, status } = useSession();
+  const userId = session?.user?.id;
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [connected, setConnected] = useState<PlatformName[]>([]);
   const [errors, setErrors] = useState<PostsResponse["errors"]>([]);
@@ -55,17 +61,29 @@ export default function PostsClient({
   const [commentErrors, setCommentErrors] = useState<string[]>([]);
   const [commentStateError, setCommentStateError] = useState("");
   const [pageError, setPageError] = useState("");
+  const [cacheError, setCacheError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [refreshIntervalMinutes, setRefreshIntervalMinutes] = useState(5);
+  const [cacheEnabled, setCacheEnabled] = useState(
+    () => typeof window === "undefined" || window.localStorage.getItem("social-inbox-cache-enabled") !== "false",
+  );
+  const serverPostsLoaded = useRef(false);
   const [filter, setFilter] = useState<PlatformFilter>("all");
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingComments, setLoadingComments] = useState(false);
+  const [loadingMoreComments, setLoadingMoreComments] = useState(false);
   const [hasLoadedPosts, setHasLoadedPosts] = useState(false);
   const [selectedPostKey, setSelectedPostKey] = useState<string | null>(
     initialPost ? `${initialPost.platform}:${initialPost.id}` : null,
   );
   const [expandedCaptions, setExpandedCaptions] = useState<Record<string, boolean>>({});
   const [pageCursorByPost, setPageCursorByPost] = useState<Record<string, string>>({});
+  const [commentCursorByPost, setCommentCursorByPost] = useState<Record<string, string | null>>({});
+  const loadedCommentPosts = useRef(new Set<string>());
+  const postListRef = useRef<HTMLDivElement>(null);
+  const [gridColumns, setGridColumns] = useState(1);
 
   const loadPosts = useCallback(async (cursor: string | null = null, force = false) => {
     const firstPage = cursor === null;
@@ -82,6 +100,7 @@ export default function PostsClient({
       const result = await response.json() as PostsResponse & { error?: string };
       if (!response.ok) throw new Error(result.error || "Could not load posts.");
       if (firstPage) setHasLoadedPosts(true);
+      if (firstPage) serverPostsLoaded.current = true;
       setPosts((current) =>
         firstPage
           ? result.posts
@@ -90,41 +109,90 @@ export default function PostsClient({
       setConnected(result.connected);
       setErrors(result.errors);
       setNextCursor(result.nextCursor);
+      if (result.cacheError) setCacheError(result.cacheError);
       setPageCursorByPost((current) => {
         const updated = { ...current };
         for (const post of result.posts) updated[postKey(post)] = cursor ?? "";
         return updated;
       });
+      setLastUpdated(Date.parse(result.lastUpdated ?? "") || Date.now());
+      if (userId && cacheEnabled) {
+        void writeClientCache(userId, "posts", result).catch((error: unknown) => {
+          setCacheError(error instanceof Error ? error.message : "Could not save posts to this device.");
+        });
+      }
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Could not load posts.");
     } finally {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, []);
+  }, [userId, cacheEnabled]);
 
-  const loadComments = useCallback(async () => {
-    setLoadingComments(true);
+  const loadComments = useCallback(async (
+    post: SocialPost,
+    cursor: string | null = null,
+    force = false,
+  ) => {
+    if (cursor) setLoadingMoreComments(true);
+    else setLoadingComments(true);
     setCommentErrors([]);
     try {
-      const response = await fetch("/api/inbox?type=comments", { cache: "no-store" });
+      if (userId && cacheEnabled) {
+        const cached = await readClientCache<InboxResponse>(
+          userId,
+          `comments:${postKey(post)}`,
+        );
+        if (cached) {
+          setComments((current) => [
+            ...current.filter((message) => message.postId !== post.id),
+            ...cached.data.messages.filter((message) => message.postId === post.id),
+          ]);
+        }
+      }
+      const query = new URLSearchParams({
+        type: "comments",
+        postId: post.id,
+        postPlatform: post.platform,
+      });
+      if (cursor) query.set("cursor", cursor);
+      if (force) query.set("refresh", "1");
+      const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
       const result = await response.json() as InboxResponse & { error?: string };
       if (!response.ok) throw new Error(result.error || "Could not load post comments.");
-      setComments(result.messages.filter((message) => message.type === "comment"));
+      setComments((current) => cursor
+        ? [...new Map([...current, ...result.messages].map((message) => [
+            `${message.platform}:${message.id}`,
+            message,
+          ])).values()]
+        : [
+            ...current.filter((message) => message.postId !== post.id),
+            ...result.messages.filter((message) => message.type === "comment"),
+          ]);
+      setCommentCursorByPost((current) => ({
+        ...current,
+        [postKey(post)]: result.nextCursor ?? null,
+      }));
+      loadedCommentPosts.current.add(postKey(post));
       setCommentErrors(
         result.errors
-          .filter((error) => error.kind !== "notice")
           .map((error) => `${error.platform}: ${error.message}`),
       );
       setCommentStateError(result.stateError ?? "");
+      if (userId && cacheEnabled) {
+        void writeClientCache(userId, `comments:${postKey(post)}`, result).catch((error: unknown) => {
+          setCacheError(error instanceof Error ? error.message : "Could not save comments to this device.");
+        });
+      }
     } catch (error) {
       setCommentErrors([
         error instanceof Error ? error.message : "Could not load post comments.",
       ]);
     } finally {
-      setLoadingComments(false);
+      if (!cursor) setLoadingComments(false);
+      else setLoadingMoreComments(false);
     }
-  }, []);
+  }, [userId, cacheEnabled]);
 
   const selectedPost = useMemo(
     () => posts.find((post) => postKey(post) === selectedPostKey) ?? null,
@@ -133,12 +201,71 @@ export default function PostsClient({
 
   useEffect(() => {
     if (status !== "authenticated") return;
-    const timer = window.setTimeout(() => {
-      void loadPosts();
-      void loadComments();
-    }, 0);
+    if (session?.user?.id) {
+      let active = true;
+      void fetch("/api/settings", { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const result = await response.json();
+          if (active) {
+            if (Number.isInteger(result.settings?.refreshIntervalMinutes)) {
+              setRefreshIntervalMinutes(result.settings.refreshIntervalMinutes);
+            }
+            if (typeof result.settings?.cacheEnabled === "boolean") {
+              setCacheEnabled(result.settings.cacheEnabled);
+              window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
+            }
+          }
+        })
+        .catch(() => undefined);
+      if (cacheEnabled) {
+        void readClientCache<PostsResponse>(session.user.id, "posts").then((postsCache) => {
+          if (!active || serverPostsLoaded.current) return;
+          if (postsCache) {
+            setPosts(postsCache.data.posts);
+            setConnected(postsCache.data.connected);
+            setErrors(postsCache.data.errors);
+            setNextCursor(postsCache.data.nextCursor);
+            setHasLoadedPosts(true);
+            setLastUpdated(Date.parse(postsCache.data.lastUpdated ?? "") || postsCache.savedAt);
+          }
+        }).catch((error: unknown) => {
+          if (active) setCacheError(error instanceof Error ? error.message : "Could not read this device's cache.");
+        });
+      }
+      const timer = window.setTimeout(() => void loadPosts(), 0);
+      return () => {
+        active = false;
+        window.clearTimeout(timer);
+      };
+    }
+    const timer = window.setTimeout(() => void loadPosts(), 0);
     return () => window.clearTimeout(timer);
-  }, [status, loadComments, loadPosts]);
+  }, [status, session?.user?.id, cacheEnabled, loadPosts]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || refreshIntervalMinutes === 0) return;
+    const timer = window.setInterval(() => {
+      void loadPosts(null, true);
+    }, refreshIntervalMinutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [status, refreshIntervalMinutes, loadPosts]);
+
+  useEffect(() => {
+    const updateColumns = () => {
+      setGridColumns(window.innerWidth >= 1024 ? 3 : window.innerWidth >= 640 ? 2 : 1);
+    };
+    updateColumns();
+    window.addEventListener("resize", updateColumns);
+    return () => window.removeEventListener("resize", updateColumns);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPost) return;
+    const key = postKey(selectedPost);
+    if (loadedCommentPosts.current.has(key)) return;
+    void loadComments(selectedPost);
+  }, [selectedPost, loadComments]);
 
   useEffect(() => {
     if (!selectedPostKey || selectedPost || loading || loadingMore || !nextCursor) return;
@@ -150,6 +277,19 @@ export default function PostsClient({
     () => posts.filter((post) => filter === "all" || post.platform === filter),
     [filter, posts],
   );
+  const postRows = useMemo(() => {
+    const rows: SocialPost[][] = [];
+    for (let index = 0; index < filteredPosts.length; index += gridColumns) {
+      rows.push(filteredPosts.slice(index, index + gridColumns));
+    }
+    return rows;
+  }, [filteredPosts, gridColumns]);
+  const postVirtualizer = useVirtualizer({
+    count: postRows.length,
+    getScrollElement: () => postListRef.current,
+    estimateSize: () => 460,
+    overscan: 3,
+  });
   const selectedComments = useMemo(
     () => selectedPost
       ? comments.filter(
@@ -219,7 +359,10 @@ export default function PostsClient({
                 type="button"
                 onClick={() => {
                   void loadPosts(null, true);
-                  void loadComments();
+                  if (selectedPost) {
+                    loadedCommentPosts.current.delete(postKey(selectedPost));
+                    void loadComments(selectedPost, null, true);
+                  }
                 }}
                 aria-label="Refresh posts"
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
@@ -227,8 +370,18 @@ export default function PostsClient({
                 <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                 Refresh
               </button>
+              {lastUpdated !== null && (
+                <span className="text-xs text-slate-500">
+                  Last updated {new Date(lastUpdated).toLocaleTimeString()}
+                </span>
+              )}
             </div>
 
+            {cacheError && (
+              <p role="status" className="mb-3 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Cache notice: {cacheError}
+              </p>
+            )}
             {pageError && (
               <p role="alert" className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
                 {pageError}
@@ -311,8 +464,24 @@ export default function PostsClient({
                 No {filter} posts in the loaded pages.
               </section>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredPosts.map((post) => {
+              <div ref={postListRef} className="min-h-[360px] max-h-[70dvh] overflow-y-auto overscroll-contain">
+                <div style={{ height: postVirtualizer.getTotalSize(), width: "100%", position: "relative" }}>
+                {postVirtualizer.getVirtualItems().map((virtualRow) => (
+                  <div
+                    key={virtualRow.key}
+                    ref={postVirtualizer.measureElement}
+                    data-index={virtualRow.index}
+                    className="pb-4"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                  >
+                    <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}>
+                {postRows[virtualRow.index].map((post) => {
                   const postComments = comments.filter(
                     (comment) => comment.platform === post.platform && comment.postId === post.id,
                   );
@@ -392,6 +561,10 @@ export default function PostsClient({
                     </article>
                   );
                 })}
+                    </div>
+                  </div>
+                ))}
+                </div>
               </div>
             )}
 
@@ -428,6 +601,13 @@ export default function PostsClient({
           onRefreshMedia={refreshPostMedia}
           onUpdateComment={updateComment}
           onRemoveComment={removeComment}
+          loadingComments={loadingComments}
+          hasMoreComments={Boolean(commentCursorByPost[postKey(selectedPost)])}
+          loadingMoreComments={loadingMoreComments}
+          onLoadMoreComments={() => {
+            const cursor = commentCursorByPost[postKey(selectedPost)];
+            if (cursor) void loadComments(selectedPost, cursor);
+          }}
         />
       )}
     </main>

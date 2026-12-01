@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Archive,
   AlertCircle,
@@ -28,10 +29,13 @@ import Avatar from "@/components/avatar";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
 import ConversationRow from "@/components/conversation-row";
 import PlatformIcon from "@/components/platform-icon";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
 
 type InboxResponse = {
   messages: InboxMessage[];
   connected: PlatformName[];
+  nextCursor?: string | null;
+  lastUpdated?: string;
   errors: Array<{
     platform: PlatformName;
     message: string;
@@ -116,6 +120,8 @@ export default function InboxPage() {
   const { data: session, status } = useSession();
   const [data, setData] = useState<InboxResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("dm");
   const [readFilter, setReadFilter] = useState<ReadFilter>("all");
@@ -130,11 +136,18 @@ export default function InboxPage() {
   const [newSavedReply, setNewSavedReply] = useState("");
   const [savedReplyError, setSavedReplyError] = useState("");
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [refreshIntervalMinutes, setRefreshIntervalMinutes] = useState(5);
+  const [cacheEnabled, setCacheEnabled] = useState(
+    () => typeof window === "undefined" || window.localStorage.getItem("social-inbox-cache-enabled") !== "false",
+  );
+  const [cacheError, setCacheError] = useState("");
   const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const [selectedMessageKey, setSelectedMessageKey] = useState("");
   const [selectedConversationKey, setSelectedConversationKey] = useState<string | null>(null);
+  const [conversationCursors, setConversationCursors] = useState<Record<string, string | null>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
+  const inboxListRef = useRef<HTMLDivElement>(null);
   const [replyText, setReplyText] = useState<Record<string, string>>({});
   const [replyOpen, setReplyOpen] = useState<Record<string, boolean>>({});
   const [expandedText, setExpandedText] = useState<Record<string, boolean>>({});
@@ -218,10 +231,46 @@ export default function InboxPage() {
     if (isUnreadMessage(message)) await markMessagesAsRead([message]);
   }
 
+  async function loadConversationMessages(conversation: DmConversation, cursor: string | null = null) {
+    const query = new URLSearchParams({
+      type: "dms",
+      conversation: conversation.key,
+    });
+    if (cursor) query.set("cursor", cursor);
+    try {
+      const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
+      const result = await response.json() as InboxResponse & { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not load conversation messages.");
+      setData((current) => current && ({
+        ...current,
+        messages: [
+          ...new Map(
+            [...current.messages, ...result.messages].map((message) => [
+              `${message.platform}:${message.id}`,
+              message,
+            ]),
+          ).values(),
+        ],
+      }));
+      setConversationCursors((current) => ({
+        ...current,
+        [conversation.key]: result.nextCursor ?? null,
+      }));
+    } catch (error) {
+      setStateActionError(error instanceof Error ? error.message : "Could not load conversation messages.");
+    }
+  }
+
   async function openConversation(conversation: DmConversation) {
     setSelectedConversationKey(conversation.key);
+    void loadConversationMessages(conversation);
     setSelectedMessageKey("");
     await markMessagesAsRead(conversation.messages);
+  }
+
+  async function loadOlderConversation(conversation: DmConversation) {
+    const cursor = conversationCursors[conversation.key];
+    if (cursor) await loadConversationMessages(conversation, cursor);
   }
 
   async function updateConversationState(
@@ -235,10 +284,14 @@ export default function InboxPage() {
     await markMessagesAsRead(allMessages);
   }
 
-  const loadInbox = useCallback(async () => {
-    setLoading(true);
+  const loadInbox = useCallback(async (force = false, cursor: string | null = null) => {
+    if (cursor) setLoadingMore(true);
+    else setLoading(true);
     try {
-      const response = await fetch("/api/inbox", { cache: "no-store" });
+      const query = new URLSearchParams();
+      if (force) query.set("refresh", "1");
+      if (cursor) query.set("cursor", cursor);
+      const response = await fetch(`/api/inbox${query.size ? `?${query.toString()}` : ""}`, { cache: "no-store" });
       if (!response.ok) {
         setData((current) => ({
           messages: current?.messages ?? [],
@@ -247,8 +300,29 @@ export default function InboxPage() {
         }));
         return;
       }
-      setData(await response.json());
-      setLastUpdated(Date.now());
+      const result = await response.json() as InboxResponse;
+      if (cursor) {
+        setData((current) => current && ({
+          ...result,
+          messages: [
+            ...new Map(
+              [...current.messages, ...result.messages].map((message) => [
+                `${message.platform}:${message.id}`,
+                message,
+              ]),
+            ).values(),
+          ],
+        }));
+      } else {
+        setData(result);
+        if (session?.user?.id && cacheEnabled) {
+          void writeClientCache(session.user.id, "inbox", result).catch((error: unknown) => {
+            setCacheError(error instanceof Error ? error.message : "Could not save inbox data to this device.");
+          });
+        }
+      }
+      setNextCursor(result.nextCursor ?? null);
+      setLastUpdated(Date.parse(result.lastUpdated ?? "") || Date.now());
     } catch {
       setData((current) => ({
         messages: current?.messages ?? [],
@@ -257,8 +331,9 @@ export default function InboxPage() {
       }));
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
-  }, []);
+  }, [session?.user?.id, cacheEnabled]);
 
   useEffect(() => {
     if (status === "authenticated") void loadInbox();
@@ -266,9 +341,48 @@ export default function InboxPage() {
 
   useEffect(() => {
     if (status !== "authenticated") return;
-    const timer = window.setInterval(() => void loadInbox(), 60_000);
+    if (refreshIntervalMinutes === 0) return;
+    const timer = window.setInterval(() => void loadInbox(), refreshIntervalMinutes * 60_000);
     return () => window.clearInterval(timer);
-  }, [status, loadInbox]);
+  }, [status, loadInbox, refreshIntervalMinutes]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || !session?.user?.id) return;
+    let active = true;
+    void readClientCache<InboxResponse>(session.user.id, "inbox")
+      .then((cached) => {
+        if (active && cached && cacheEnabled) {
+          setData(cached.data);
+          setNextCursor(cached.data.nextCursor ?? null);
+          setLastUpdated(Date.parse(cached.data.lastUpdated ?? "") || cached.savedAt);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setCacheError(error instanceof Error ? error.message : "Could not read this device's cache.");
+      });
+    void fetch("/api/settings", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const result = await response.json();
+        if (active) {
+          if (Number.isInteger(result.settings?.refreshIntervalMinutes)) {
+            setRefreshIntervalMinutes(result.settings.refreshIntervalMinutes);
+          }
+          if (typeof result.settings?.cacheEnabled === "boolean") {
+            setCacheEnabled(result.settings.cacheEnabled);
+            window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
+          }
+          if (typeof result.settings?.avatarStyle === "string") {
+            window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
+            window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [status, session?.user?.id, cacheEnabled]);
 
   useEffect(() => {
     if (status !== "authenticated") return;
@@ -527,6 +641,12 @@ export default function InboxPage() {
     ],
     [filtered, filteredConversations],
   );
+  const rowVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => inboxListRef.current,
+    estimateSize: (index) => rows[index]?.kind === "heading" ? 36 : 132,
+    overscan: 8,
+  });
   const platformCounts = useMemo(() => ({
     all: allMessages.filter((message) => message.type === "comment").length + allConversations.length,
     youtube:
@@ -720,7 +840,7 @@ export default function InboxPage() {
             {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             Filters
           </button>
-          <button onClick={loadInbox} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
+          <button onClick={() => void loadInbox(true)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
           {lastUpdated && (
@@ -729,6 +849,11 @@ export default function InboxPage() {
             </span>
           )}
         </div>
+        {cacheError && (
+          <p role="status" className="mx-4 mb-2 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:mx-0">
+            Device cache unavailable: {cacheError}
+          </p>
+        )}
 
         <div className="grid gap-5 md:grid-cols-[210px_minmax(0,1fr)]">
           <aside className={`${sidebarOpen ? "block" : "hidden"} rounded-xl border border-slate-200 bg-white p-3 md:block md:self-start`}>
@@ -825,6 +950,9 @@ export default function InboxPage() {
                     isSending={replying[activeConversation.key] ?? false}
                     replyStatus={replyStatus[activeConversation.key] ?? ""}
                     stateError={stateActionError}
+                    visibleCount={activeConversation.messages.length}
+                    hasOlder={Boolean(conversationCursors[activeConversation.key])}
+                    onLoadOlder={() => void loadOlderConversation(activeConversation)}
                     onBack={() => setSelectedConversationKey(null)}
                     onReplyTextChange={(text) => {
                       setReplyText((current) => ({ ...current, [activeConversation.key]: text }));
@@ -911,12 +1039,12 @@ export default function InboxPage() {
                 <span className="text-xs text-slate-400">
                   {loading ? "Updating..." : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}
                 </span>
-                <button onClick={loadInbox} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
+                <button onClick={() => void loadInbox(true)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
                   <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                 </button>
               </div>
             </div>
-            <div className="space-y-2">
+            <div ref={inboxListRef} className="min-h-[320px] max-h-[65dvh] overflow-y-auto overscroll-contain">
               {loading && allMessages.length === 0 && (
                 <div className="space-y-3" aria-label="Loading inbox">
                   {[1, 2, 3].map((item) => (
@@ -933,45 +1061,72 @@ export default function InboxPage() {
                   ))}
                 </div>
               )}
-              {rows.map((row) => {
+              <div style={{ height: rowVirtualizer.getTotalSize(), width: "100%", position: "relative" }}>
+              {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index];
+                const virtualStyle = {
+                  position: "absolute" as const,
+                  top: 0,
+                  left: 0,
+                  width: "100%",
+                  transform: `translateY(${virtualRow.start}px)`,
+                };
                 if (row.kind === "heading") {
                   return (
-                    <h3
+                    <div
                       key={row.key}
-                      className="flex items-center gap-2 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500 first:pt-0"
+                      ref={rowVirtualizer.measureElement}
+                      data-index={virtualRow.index}
+                      className="pb-2"
+                      style={virtualStyle}
                     >
-                      {row.label}
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-slate-600">
-                        {row.count}
-                      </span>
-                      <span className="h-px flex-1 bg-slate-200" />
-                    </h3>
+                      <h3 className="flex items-center gap-2 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500 first:pt-0">
+                        {row.label}
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-slate-600">
+                          {row.count}
+                        </span>
+                        <span className="h-px flex-1 bg-slate-200" />
+                      </h3>
+                    </div>
                   );
                 }
                 if (row.kind === "conversation") {
                   const conversation = row.conversation;
                   return (
-                    <ConversationRow
+                    <div
                       key={row.key}
-                      conversation={conversation}
-                      onOpen={() => void openConversation(conversation)}
-                      onToggleStar={() => void updateConversationState(
-                        conversation,
-                        conversation.isStarred ? "unstar" : "star",
-                      )}
-                      onToggleDone={() => void updateConversationState(
-                        conversation,
-                        conversation.isDone ? "undone" : "done",
-                      )}
-                    />
+                      ref={rowVirtualizer.measureElement}
+                      data-index={virtualRow.index}
+                      className="pb-2"
+                      style={virtualStyle}
+                    >
+                      <ConversationRow
+                        conversation={conversation}
+                        onOpen={() => void openConversation(conversation)}
+                        onToggleStar={() => void updateConversationState(
+                          conversation,
+                          conversation.isStarred ? "unstar" : "star",
+                        )}
+                        onToggleDone={() => void updateConversationState(
+                          conversation,
+                          conversation.isDone ? "undone" : "done",
+                        )}
+                      />
+                    </div>
                   );
                 }
 
                 const message = row.message;
                 const unread = isUnreadMessage(message);
                 return (
-                <article
+                <div
                   key={row.key}
+                  ref={rowVirtualizer.measureElement}
+                  data-index={virtualRow.index}
+                  className="pb-2"
+                  style={virtualStyle}
+                >
+                <article
                   ref={(element) => {
                     const key = `${message.platform}-${message.id}`;
                     if (element) messageElements.current.set(key, element);
@@ -1250,8 +1405,10 @@ export default function InboxPage() {
                     </div>
                   </div>
                 </article>
+                </div>
                 );
               })}
+              </div>
 
               {!loading && rows.length === 0 && (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
@@ -1261,6 +1418,18 @@ export default function InboxPage() {
                   <Link href="/connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                     Manage connections
                   </Link>
+                </div>
+              )}
+              {nextCursor && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => void loadInbox(false, nextCursor)}
+                    disabled={loadingMore}
+                    className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+                  >
+                    {loadingMore ? "Loading..." : "Load more"}
+                  </button>
                 </div>
               )}
             </div>

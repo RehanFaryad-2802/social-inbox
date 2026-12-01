@@ -147,7 +147,7 @@ export const facebook: PlatformAdapter = {
       const query = new URLSearchParams({
         fields:
           "id,message,created_time,permalink_url,full_picture,attachments{media,type,target,url,subattachments},likes.summary(true),comments.summary(true)",
-        limit: "10",
+        limit: "25",
       });
       if (cursorByPage[page.id]) query.set("after", cursorByPage[page.id]);
       const result = await graphGet(`${page.id}/posts?${query.toString()}`, page.access_token);

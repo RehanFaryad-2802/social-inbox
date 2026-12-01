@@ -33,6 +33,13 @@ export default function PrivacyPage() {
               connected account tokens encrypted. It does not sell data or share
               it with third parties for advertising. Data is used to provide the
               inbox and send replies through the connected social platforms.
+              Post, comment, and message content may be cached privately in the
+              app&apos;s server database and in this browser to make loading
+              faster and support brief offline use. Message text in the server
+              cache is encrypted. The server cache is kept for the period you
+              choose in Settings (1, 7, or 30 days, or until you clear it);
+              browser cache expires after 24 hours. You can turn caching off or
+              clear it from Settings.
             </p>
           </section>
 

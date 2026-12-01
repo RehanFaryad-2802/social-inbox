@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
@@ -6,6 +7,12 @@ import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import {
+  readCacheSync,
+  readCachedItems,
+  writeCachedItems,
+  writeCacheSync,
+} from "@/lib/server-cache";
 
 type PlatformError = {
   platform: PlatformName;
@@ -19,6 +26,93 @@ function simpleError(error: unknown) {
   return "This account could not be loaded.";
 }
 
+function conversationKey(message: InboxMessage) {
+  const target = message.replyTarget?.id ?? "";
+  const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
+  const identity = recipientId || message.link || message.senderName.toLocaleLowerCase();
+  return `${message.platform}:${identity}`;
+}
+
+const jobs: Array<{
+  platform: PlatformName;
+  accountPlatform: "google" | "facebook" | "instagram";
+}> = [
+  { platform: "youtube", accountPlatform: "google" },
+  { platform: "facebook", accountPlatform: "facebook" },
+  { platform: "instagram", accountPlatform: "instagram" },
+];
+
+async function applyMessageStates(userId: string, messages: InboxMessage[]) {
+  try {
+    const { data: states, error } = await getSupabaseAdmin()
+      .from("inbox_message_state")
+      .select("platform,message_id,is_read,is_done,is_starred,is_replied")
+      .eq("user_id", userId);
+    if (error) throw error;
+
+    const stateByMessage = new Map(
+      (states ?? []).map((state) => [`${state.platform}:${state.message_id}`, state]),
+    );
+    for (const message of messages) {
+      const state = stateByMessage.get(`${message.platform}:${message.id}`);
+      message.isRead = state?.is_read ?? false;
+      message.isDone = state?.is_done ?? false;
+      message.isStarred = state?.is_starred ?? false;
+      message.isReplied = state?.is_replied ?? false;
+    }
+    return undefined;
+  } catch (error) {
+    for (const message of messages) {
+      message.isRead = false;
+      message.isDone = false;
+      message.isStarred = false;
+      message.isReplied = false;
+    }
+    return error instanceof Error
+      ? `Read status is unavailable. Run the inbox state SQL migration. (${error.message})`
+      : "Read status is unavailable. Run the inbox state SQL migration.";
+  }
+}
+
+async function refreshInboxCache(userId: string, commentsOnly: boolean) {
+  await Promise.all(jobs.map(async ({ platform, accountPlatform }) => {
+    try {
+      const accounts = await getAccounts(userId, accountPlatform);
+      if (accounts.length === 0) return;
+      for (const account of accounts) {
+        const adapter = platforms[platform];
+        const comments = await adapter.fetchMessages(account);
+        await writeCachedItems(
+          userId,
+          platform,
+          "comments",
+          comments.map((message) => ({
+            id: message.id,
+            parentId: message.postId,
+            sortTime: message.time,
+            data: message,
+          })),
+        );
+        if (!commentsOnly && adapter.fetchDirectMessages) {
+          const dms = await adapter.fetchDirectMessages(account);
+          await writeCachedItems(
+            userId,
+            platform,
+            "dms",
+            dms.map((message) => ({ id: message.id, sortTime: message.time, data: message })),
+          );
+        }
+      }
+      await writeCacheSync(userId, platform, "comments", null);
+      if (!commentsOnly && platform !== "youtube") {
+        await writeCacheSync(userId, platform, "dms", null);
+      }
+    } catch (error) {
+      console.error(`Background ${platform} inbox refresh failed:`, error);
+    }
+  }));
+}
+
 export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -26,20 +120,105 @@ export async function GET(request: Request) {
   }
 
   const userId = session.user.id;
-  const commentsOnly = new URL(request.url).searchParams.get("type") === "comments";
+  const searchParams = new URL(request.url).searchParams;
+  const commentsOnly = searchParams.get("type") === "comments";
+  const dmsOnly = searchParams.get("type") === "dms";
+  const postId = searchParams.get("postId");
+  const postPlatformParam = searchParams.get("postPlatform");
+  const postPlatform = postPlatformParam === "youtube" ||
+    postPlatformParam === "facebook" ||
+    postPlatformParam === "instagram"
+    ? postPlatformParam
+    : null;
+  const requestedConversation = searchParams.get("conversation");
+  if (postPlatformParam && !postPlatform) {
+    return NextResponse.json({ error: "That post platform is not supported." }, { status: 400 });
+  }
+  if (requestedConversation && requestedConversation.length > 1_000) {
+    return NextResponse.json({ error: "The conversation identifier is too long." }, { status: 400 });
+  }
+  const forceRefresh = searchParams.get("refresh") === "1";
+  const cursorParam = searchParams.get("cursor");
+  const offset = cursorParam === null ? 0 : Number(cursorParam);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+    return NextResponse.json({ error: "The inbox page cursor is invalid." }, { status: 400 });
+  }
+  const { data: pageSettings, error: pageSettingsError } = await getSupabaseAdmin()
+    .from("social_inbox_settings")
+    .select("items_per_page")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (pageSettingsError) {
+    return NextResponse.json(
+      { error: `Could not load inbox page settings. (${pageSettingsError.message})` },
+      { status: 503 },
+    );
+  }
+  const pageSize = pageSettings?.items_per_page === 50 || pageSettings?.items_per_page === 100
+    ? pageSettings.items_per_page
+    : 20;
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
-  let stateError: string | undefined;
 
-  const jobs: Array<{
-    platform: PlatformName;
-    accountPlatform: "google" | "facebook" | "instagram";
-  }> = [
-    { platform: "youtube", accountPlatform: "google" },
-    { platform: "facebook", accountPlatform: "facebook" },
-    { platform: "instagram", accountPlatform: "instagram" },
-  ];
+  if (!forceRefresh) {
+    try {
+      const [commentRows, dmRows, commentSync, dmSync] = await Promise.all([
+        readCachedItems<InboxMessage>(userId, "comments", { limit: 1_000 }),
+        commentsOnly ? Promise.resolve([]) : readCachedItems<InboxMessage>(userId, "dms", { limit: 1_000 }),
+        readCacheSync(userId, "comments"),
+        commentsOnly ? Promise.resolve([]) : readCacheSync(userId, "dms"),
+      ]);
+      const connectedFromCache = [...new Set(commentSync.map((row) => row.platform))];
+      const hasDmSyncForConnectedPlatforms = connectedFromCache
+        .filter((platform) => platform === "facebook" || platform === "instagram")
+        .every((platform) => dmSync.some((row) => row.platform === platform));
+      const hasEnoughSync = dmsOnly
+        ? dmSync.length > 0
+        : commentSync.length > 0 && (commentsOnly || hasDmSyncForConnectedPlatforms);
+      if (hasEnoughSync) {
+        const allCachedMessages = (dmsOnly
+          ? dmRows.map((row) => row.item.data)
+          : commentsOnly
+            ? commentRows.map((row) => row.item.data)
+            : [
+                ...commentRows.map((row) => row.item.data),
+                ...dmRows.map((row) => row.item.data),
+              ])
+          .filter((message) => !postId || message.postId === postId)
+          .filter((message) => !postPlatform || message.platform === postPlatform)
+          .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
+        const stateError = await applyMessageStates(userId, allCachedMessages);
+        allCachedMessages.sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+        const messages = allCachedMessages.slice(offset, offset + pageSize);
+        const syncTimes = [...commentSync, ...dmSync].map((row) => Date.parse(row.lastSyncedAt) || 0);
+        if (syncTimes.some((time) => Date.now() - time > 60_000)) {
+          after(() => refreshInboxCache(userId, commentsOnly && !dmsOnly));
+        }
+        return NextResponse.json(
+          {
+            messages,
+            connected: dmsOnly
+              ? [...new Set(dmSync.map((row) => row.platform))]
+              : connectedFromCache,
+            errors: [],
+            stateError,
+            lastUpdated: new Date(Math.min(...syncTimes)).toISOString(),
+            nextCursor: offset + pageSize < allCachedMessages.length
+              ? String(offset + pageSize)
+              : null,
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    } catch (error) {
+      errors.push({
+        platform: "youtube",
+        message: `Server cache could not be read: ${simpleError(error)}`,
+        kind: "notice",
+      });
+    }
+  }
 
   await Promise.all(
     jobs.map(async ({ platform, accountPlatform }) => {
@@ -115,38 +294,35 @@ export async function GET(request: Request) {
     }
   }
 
+  const stateError = await applyMessageStates(userId, messages);
   try {
-    const supabase = getSupabaseAdmin();
-    const { data: states, error } = await supabase
-      .from("inbox_message_state")
-      .select("platform,message_id,is_read,is_done,is_starred,is_replied")
-      .eq("user_id", userId);
-    if (error) throw error;
-
-    const stateByMessage = new Map(
-      (states ?? []).map((state) => [
-        `${state.platform}:${state.message_id}`,
-        state,
-      ]),
-    );
-    for (const message of messages) {
-      const state = stateByMessage.get(`${message.platform}:${message.id}`);
-      message.isRead = state?.is_read ?? false;
-      message.isDone = state?.is_done ?? false;
-      message.isStarred = state?.is_starred ?? false;
-      message.isReplied = state?.is_replied ?? false;
-    }
+    await Promise.all(connected.map(async (platform) => {
+      const platformComments = messages
+        .filter((message) => message.platform === platform && message.type === "comment")
+        .map((message) => ({
+          id: message.id,
+          parentId: message.postId,
+          sortTime: message.time,
+          data: message,
+        }));
+      const platformDms = messages
+        .filter((message) => message.platform === platform && message.type === "dm")
+        .map((message) => ({ id: message.id, sortTime: message.time, data: message }));
+      await Promise.all([
+        writeCachedItems(userId, platform, "comments", platformComments),
+        !commentsOnly ? writeCachedItems(userId, platform, "dms", platformDms) : Promise.resolve(),
+        writeCacheSync(userId, platform, "comments", null),
+        !commentsOnly && platform !== "youtube"
+          ? writeCacheSync(userId, platform, "dms", null)
+          : Promise.resolve(),
+      ]);
+    }));
   } catch (error) {
-    stateError =
-      error instanceof Error
-        ? `Read status is unavailable. Run the inbox state SQL migration. (${error.message})`
-        : "Read status is unavailable. Run the inbox state SQL migration.";
-    for (const message of messages) {
-      message.isRead = false;
-      message.isDone = false;
-      message.isStarred = false;
-      message.isReplied = false;
-    }
+    errors.push({
+      platform: "youtube",
+      message: `Inbox loaded, but the server cache could not be updated: ${simpleError(error)}`,
+      kind: "notice",
+    });
   }
 
   messages.sort((a, b) => {
@@ -154,13 +330,21 @@ export async function GET(request: Request) {
     const bTime = Date.parse(b.time) || 0;
     return bTime - aTime;
   });
+  const pageSource = messages
+    .filter((message) => !dmsOnly || message.type === "dm")
+    .filter((message) => !postId || message.postId === postId)
+    .filter((message) => !postPlatform || message.platform === postPlatform)
+    .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
+  const pageMessages = pageSource.slice(offset, offset + pageSize);
 
   return NextResponse.json(
     {
-      messages,
+      messages: pageMessages,
       connected: [...new Set(connected)],
       errors,
       stateError,
+      nextCursor: offset + pageSize < pageSource.length ? String(offset + pageSize) : null,
+      lastUpdated: new Date().toISOString(),
     },
     { headers: { "Cache-Control": "no-store" } },
   );

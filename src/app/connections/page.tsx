@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LoaderCircle, LogOut, Unplug } from "lucide-react";
 import type { PlatformName } from "@/lib/platforms/types";
 import ThemeToggle from "@/components/theme-toggle";
+import { clearClientCache } from "@/lib/client-cache";
 
 type Connection = {
   platform: PlatformName;
@@ -88,6 +89,7 @@ export default function ConnectionsPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `Could not disconnect ${platform}.`);
+      if (session?.user?.id) await clearClientCache(session.user.id);
       await loadConnections();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `Could not disconnect ${platform}.`);
@@ -133,12 +135,12 @@ export default function ConnectionsPage() {
   return (
     <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-          <div>
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
+          <div className="min-w-0">
             <h1 className="text-xl font-bold">Manage connections</h1>
-            <p className="text-xs text-[var(--muted)]">{session.user?.email}</p>
+            <p className="break-all text-xs text-[var(--muted)]">{session.user?.email}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <ThemeToggle />
             <Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
               <ArrowLeft className="h-4 w-4" /> Inbox
@@ -180,7 +182,7 @@ export default function ConnectionsPage() {
           <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center">
             <div>
               <p className="font-semibold">{session.user?.name || "Signed in"}</p>
-              <p className="text-sm text-[var(--muted)]">{session.user?.email}</p>
+              <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
             </div>
             <button
               type="button"

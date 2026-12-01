@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Archive, ArrowLeft, Send, Star } from "lucide-react";
 import Avatar from "@/components/avatar";
 import PlatformIcon from "@/components/platform-icon";
@@ -27,6 +28,9 @@ type ConversationChatProps = {
   isSending: boolean;
   replyStatus: string;
   stateError: string;
+  visibleCount: number;
+  hasOlder: boolean;
+  onLoadOlder: () => void;
   onBack: () => void;
   onReplyTextChange: (text: string) => void;
   onSend: () => void;
@@ -53,14 +57,45 @@ export default function ConversationChat({
   isSending,
   replyStatus,
   stateError,
+  visibleCount,
+  hasOlder,
+  onLoadOlder,
   onBack,
   onReplyTextChange,
   onSend,
   onToggleStar,
   onToggleDone,
 }: ConversationChatProps) {
+  const messagesContainer = useRef<HTMLDivElement>(null);
+  const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
+  const visibleMessages = conversation.messages.slice(-visibleCount);
+
+  useEffect(() => {
+    const container = messagesContainer.current;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [conversation.key]);
+
+  useEffect(() => {
+    const container = messagesContainer.current;
+    const previous = pendingScrollAdjustment.current;
+    if (!container || !previous) return;
+    container.scrollTop = previous.top + container.scrollHeight - previous.height;
+    pendingScrollAdjustment.current = null;
+  }, [conversation.messages.length]);
+
+  function loadOlder() {
+    const container = messagesContainer.current;
+    if (container) {
+      pendingScrollAdjustment.current = {
+        height: container.scrollHeight,
+        top: container.scrollTop,
+      };
+    }
+    onLoadOlder();
+  }
+
   return (
-    <section className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-white md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:shadow-sm">
+    <section className="fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:py-0 md:shadow-sm">
       <header className="flex items-center gap-3 border-b border-slate-200 px-3 py-3">
         <button
           type="button"
@@ -100,10 +135,17 @@ export default function ConversationChat({
         </button>
       </header>
 
-      <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-3 py-4">
-        {conversation.messages.map((message, index) => {
+      <div ref={messagesContainer} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50 px-3 py-4">
+        {(hasOlder || conversation.messages.length > visibleMessages.length) && (
+          <div className="text-center">
+            <button type="button" onClick={loadOlder} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600">
+              Load older messages
+            </button>
+          </div>
+        )}
+        {visibleMessages.map((message, index) => {
           const dateLabel = messageDateLabel(message.time);
-          const previousMessage = conversation.messages[index - 1];
+          const previousMessage = visibleMessages[index - 1];
           const showDate =
             index === 0 || messageDateLabel(previousMessage?.time ?? "") !== dateLabel;
           const isMe = message.senderName === "You";

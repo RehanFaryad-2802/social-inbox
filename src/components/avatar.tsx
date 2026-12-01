@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { UserRound } from "lucide-react";
 
 const avatarColors = [
@@ -32,12 +32,29 @@ export default function Avatar({
   className?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [avatarStyle, setAvatarStyle] = useState("initials");
+  useEffect(() => {
+    const updateStyle = () => {
+      const value = window.localStorage.getItem("social-inbox-avatar-style");
+      setAvatarStyle(value === "icon" || value === "colorful" ? value : "initials");
+    };
+    updateStyle();
+    window.addEventListener("social-inbox-avatar-style-change", updateStyle);
+    window.addEventListener("storage", updateStyle);
+    return () => {
+      window.removeEventListener("social-inbox-avatar-style-change", updateStyle);
+      window.removeEventListener("storage", updateStyle);
+    };
+  }, []);
   const trimmedName = name.trim();
   const imageFailed = Boolean(src) && failedSrc === src;
+  const fallbackColor = avatarStyle === "colorful"
+    ? colorForName(trimmedName)
+    : "bg-slate-100 text-slate-600";
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold ${colorForName(trimmedName)} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold ${fallbackColor} ${className}`}
       aria-label={trimmedName || "User"}
     >
       {src && !imageFailed ? (
@@ -47,11 +64,11 @@ export default function Avatar({
           className="h-full w-full object-cover"
           onError={() => setFailedSrc(src ?? null)}
         />
+      ) : avatarStyle === "icon" || !trimmedName ? (
+        <UserRound className="h-1/2 w-1/2" aria-hidden="true" />
       ) : trimmedName ? (
         trimmedName.charAt(0).toLocaleUpperCase()
-      ) : (
-        <UserRound className="h-1/2 w-1/2" aria-hidden="true" />
-      )}
+      ) : null}
     </span>
   );
 }

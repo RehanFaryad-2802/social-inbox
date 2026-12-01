@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { useSession } from "next-auth/react";
 
 export type ThemeChoice = "light" | "dark" | "system";
 
@@ -13,13 +14,13 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function getStoredTheme(): ThemeChoice {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "light";
   const saved = window.localStorage.getItem("social-inbox-theme");
-  return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+  return saved === "light" || saved === "dark" || saved === "system" ? saved : "light";
 }
 
 function getServerTheme(): ThemeChoice {
-  return "system";
+  return "light";
 }
 
 function subscribeToTheme(callback: () => void) {
@@ -33,10 +34,34 @@ function subscribeToTheme(callback: () => void) {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const theme = useSyncExternalStore(subscribeToTheme, getStoredTheme, getServerTheme);
+  const { data: session, status } = useSession();
   const setTheme = useCallback((value: ThemeChoice) => {
     window.localStorage.setItem("social-inbox-theme", value);
     window.dispatchEvent(new Event("social-inbox-theme-change"));
   }, []);
+
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    let active = true;
+    void fetch("/api/settings", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const result = await response.json();
+        if (active && (result.settings?.theme === "light" ||
+          result.settings?.theme === "dark" ||
+          result.settings?.theme === "system")) {
+          setTheme(result.settings.theme);
+          if (typeof result.settings.avatarStyle === "string") {
+            window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
+            window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [status, session?.user?.id, setTheme]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");

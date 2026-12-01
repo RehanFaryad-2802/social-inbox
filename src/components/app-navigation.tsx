@@ -14,7 +14,7 @@ export default function AppNavigation({ email }: { email?: string | null }) {
   return (
     <>
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-5">
             <Link href="/" className="shrink-0 text-lg font-bold text-slate-950">
               Social Inbox
@@ -39,14 +39,21 @@ export default function AppNavigation({ email }: { email?: string | null }) {
               })}
             </nav>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
             {email && <span className="hidden max-w-48 truncate text-xs text-slate-500 md:block">{email}</span>}
             <ThemeToggle />
             <Link
               href="/connections"
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3 sm:text-sm"
             >
-              Manage connections
+              <span className="sm:hidden">Connections</span>
+              <span className="hidden sm:inline">Manage connections</span>
+            </Link>
+            <Link
+              href="/settings"
+              className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3 sm:text-sm"
+            >
+              Settings
             </Link>
           </div>
         </div>

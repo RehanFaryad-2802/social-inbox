@@ -48,6 +48,17 @@ export default function DataDeletionPage() {
           </section>
 
           <section>
+            <h2 className="text-lg font-semibold">Cached data</h2>
+            <p className="mt-2">
+              Social Inbox may keep an encrypted server cache of posts, comments,
+              and messages for the time selected in Settings (1, 7, or 30 days,
+              or until cleared). A browser cache expires after 24 hours. Use
+              Settings to clear either cache or turn caching off. Disconnecting
+              a platform also removes that platform&apos;s server cache.
+            </p>
+          </section>
+
+          <section>
             <h2 className="text-lg font-semibold">Remove Social Inbox from your platform settings</h2>
             <p className="mt-2">
               You can also remove the app from Facebook under <strong>Settings → Apps and websites</strong>{" "}
