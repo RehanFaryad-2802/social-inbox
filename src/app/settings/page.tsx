@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { ArrowLeft, LoaderCircle, Trash2 } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import type { AppSettings } from "@/lib/app-settings";
 import { clearClientCache } from "@/lib/client-cache";
 import ThemeToggle from "@/components/theme-toggle";
@@ -22,7 +22,7 @@ const selectClass =
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
-  const { setTheme } = useTheme();
+  const { setTheme, theme } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [cacheStats, setCacheStats] = useState<SettingsResponse["cacheStats"] | null>(null);
   const [error, setError] = useState("");
@@ -109,7 +109,7 @@ export default function SettingsPage() {
 
   if (status === "loading" || (status === "authenticated" && !settings)) {
     if (status === "loading" || !error) {
-      return <main className="grid min-h-screen place-items-center text-sm text-[var(--muted)]"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" />Loading settings...</main>;
+      return <main className="grid min-h-screen place-items-center text-sm text-[var(--muted)]"><Moon className="mr-2 h-4 w-4 animate-spin" />Loading settings...</main>;
     }
   }
 
@@ -136,74 +136,148 @@ export default function SettingsPage() {
   const update = (patch: Partial<AppSettings>) => void save({ ...settings, ...patch });
 
   return (
-    <main className="min-h-screen bg-[var(--background)] px-4 py-6 text-[var(--foreground)]">
-      <div className="mx-auto max-w-3xl">
-        <header className="mb-6 flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold">Settings</h1>
-            <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ThemeToggle />
-            <Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
-              <ArrowLeft className="h-4 w-4" /> Posts
-            </Link>
+    <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      <div className="mobile-padding max-w-2xl mx-auto">
+        <header className="border-b border-[var(--border)] bg-[var(--surface)] mb-5">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold">Settings</h1>
+              <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <ThemeToggle />
+              <Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
+                <ArrowLeft className="h-4 w-4" /> Posts
+              </Link>
+            </div>
           </div>
         </header>
 
         {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
 
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* Cache Section */}
           <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold">Cache</h2>
-            <label className="mt-4 flex items-center justify-between gap-3 text-sm">
-              <span>Keep a private server and device cache</span>
-              <input type="checkbox" checked={settings.cacheEnabled} onChange={(event) => update({ cacheEnabled: event.target.checked })} disabled={saving || !storageAvailable} />
-            </label>
-            <label className="mt-4 block text-sm">
-              Delete cached data older than
-              <select className={selectClass} value={settings.cacheRetentionDays} onChange={(event) => update({ cacheRetentionDays: Number(event.target.value) as AppSettings["cacheRetentionDays"] })} disabled={saving || !storageAvailable}>
-                <option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option><option value={0}>Never</option>
-              </select>
-            </label>
-            <p className="mt-3 text-sm text-[var(--muted)]">
-              Server cache: {cacheStats?.items ?? 0} items, {formatBytes(cacheStats?.bytes ?? 0)}.
-            </p>
-            <button type="button" onClick={() => void clearCache()} disabled={clearing || !storageAvailable} className="mt-4 inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">
-              <Trash2 className="h-4 w-4" />{clearing ? "Clearing..." : "Clear cache now"}
-            </button>
+            <h2 className="text-lg font-semibold mb-3">Cache</h2>
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-3 text-sm">
+                <span>Keep a private server and device cache</span>
+                <input
+                  type="checkbox"
+                  checked={settings.cacheEnabled}
+                  onChange={(event) => update({ cacheEnabled: event.target.checked })}
+                  disabled={saving || !storageAvailable}
+                />
+              </label>
+              <label className="text-sm">
+                Delete cached data older than
+                <select
+                  className={selectClass}
+                  value={settings.cacheRetentionDays}
+                  onChange={(event) =>
+                    update({
+                      cacheRetentionDays: Number(event.target.value) as AppSettings["cacheRetentionDays"],
+                    })
+                  }
+                  disabled={saving || !storageAvailable}
+                >
+                  <option value={1}>1 day</option>
+                  <option value={7}>7 days</option>
+                  <option value={30}>30 days</option>
+                  <option value={0}>Never</option>
+                </select>
+              </label>
+              <p className="mt-2 text-sm text-[var(--muted)]">
+                Server cache: {cacheStats?.items ?? 0} items, {formatBytes(cacheStats?.bytes ?? 0)}.
+              </p>
+              <button
+                type="button"
+                onClick={() => void clearCache()}
+                disabled={clearing || !storageAvailable}
+                className="mt-2 w-full inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />{clearing ? "Clearing..." : "Clear cache now"}
+              </button>
+            </div>
           </section>
 
+          {/* Refresh Section */}
           <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold">Refresh</h2>
-            <label className="mt-3 block text-sm">
-              Auto refresh
-              <select className={selectClass} value={settings.refreshIntervalMinutes} onChange={(event) => update({ refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"] })} disabled={saving || !storageAvailable}>
-                <option value={0}>Off</option><option value={1}>Every minute</option><option value={5}>Every 5 minutes</option><option value={15}>Every 15 minutes</option>
-              </select>
-            </label>
+            <h2 className="text-lg font-semibold mb-3">Refresh</h2>
+            <div className="space-y-2">
+              <label className="text-sm">
+                Auto refresh
+                <select
+                  className={selectClass}
+                  value={settings.refreshIntervalMinutes}
+                  onChange={(event) =>
+                    update({
+                      refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"],
+                    )}
+                  }
+                  disabled={saving || !storageAvailable}
+                >
+                  <option value={0}>Off</option>
+                  <option value={1}>Every minute</option>
+                  <option value={5}>Every 5 minutes</option>
+                  <option value={15}>Every 15 minutes</option>
+                </select>
+              </label>
+            </div>
           </section>
 
+          {/* Display Section */}
           <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold">Display</h2>
-            <label className="mt-3 block text-sm">
-              Items per page
-              <select className={selectClass} value={settings.itemsPerPage} onChange={(event) => update({ itemsPerPage: Number(event.target.value) as AppSettings["itemsPerPage"] })} disabled={saving || !storageAvailable}>
-                <option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
-              </select>
-            </label>
-            <label className="mt-3 block text-sm">
-              Theme
-              <select className={selectClass} value={settings.theme} onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })} disabled={saving || !storageAvailable}>
-                <option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option>
-              </select>
-            </label>
-            <label className="mt-3 block text-sm">
-              Default avatar style
-              <select className={selectClass} value={settings.avatarStyle} onChange={(event) => update({ avatarStyle: event.target.value as AppSettings["avatarStyle"] })} disabled={saving || !storageAvailable}>
-                <option value="initials">Initials</option><option value="icon">Icon</option><option value="colorful">Colorful</option>
-              </select>
-            </label>
+            <h2 className="text-lg font-semibold mb-3">Display</h2>
+            <div className="space-y-3">
+              <label className="text-sm">
+                Items per page
+                <select
+                  className={selectClass}
+                  value={settings.itemsPerPage}
+                  onChange={(event) =>
+                    update({
+                      itemsPerPage: Number(event.target.value) as AppSettings["itemsPerPage"],
+                    })
+                  }
+                  disabled={saving || !storageAvailable}
+                >
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                Theme
+                <select
+                  className={selectClass}
+                  value={settings.theme}
+                  onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })}
+                  disabled={saving || !storageAvailable}
+                >
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                  <option value="system">System</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                Default avatar style
+                <select
+                  className={selectClass}
+                  value={settings.avatarStyle}
+                  onChange={(event) =>
+                    update({
+                      avatarStyle: event.target.value as AppSettings["avatarStyle"],
+                    })
+                  }
+                  disabled={saving || !storageAvailable}
+                >
+                  <option value="initials">Initials</option>
+                  <option value="icon">Icon</option>
+                  <option value="colorful">Colorful</option>
+                </select>
+              </label>
+            </div>
           </section>
         </div>
       </div>

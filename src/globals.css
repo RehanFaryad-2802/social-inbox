@@ -1,0 +1,88 @@
+/* Modern CSS variables for the social-inbox application */
+:root {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #0f172a;
+  --surface: #ffffff;
+  --surface-muted: #f8fafc;
+  --muted: #64748b;
+  --subtle: #86efac;
+  --border: #e2e8f0;
+  --border-soft: #f1f5f9;
+  --accent: #059669;
+  --accent-hover: #047857;
+  --error-background: #fee2e2;
+  --error-border: #f87171;
+  --error-foreground: #991b1b;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Custom utilities */
+@layer utilities {
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-lg border border-accent bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-200 focus-visible:ring-offset-2;
+  }
+
+  .nav-link {
+    @apply relative rounded-lg px-3 py-2 text-sm font-medium transition-colors;
+  }
+
+  .nav-link::after {
+    @apply absolute bottom-0 left-1/2 -translate-x-1/2 h-0.5 w-0 bg-accent transition-all duration-300 opacity-0;
+    content: "";
+  }
+
+  .nav-link:hover::after,
+  .nav-link.active::after {
+    @apply w-full opacity-100;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  }
+
+  .badge-accent {
+    @apply bg-accent text-white;
+  }
+
+  .badge-muted {
+    @apply bg-slate-100 text-slate-500;
+  }
+}
+
+/* Mobile-first responsive design */
+@media (max-width: 640px) {
+  .mobile-nav-height {
+    height: calc(env(safe-area-inset-bottom) + 56px);
+  }
+
+  .mobile-padding {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+/* Smooth transitions */
+* {
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 150ms;
+}
+
+* * {
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 200ms;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
