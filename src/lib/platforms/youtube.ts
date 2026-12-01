@@ -3,6 +3,7 @@ import type {
   InboxMessage,
   InboxReply,
   PlatformAdapter,
+  SocialPostsPage,
 } from "@/lib/platforms/types";
 import {
   getGoogleAccessToken,
@@ -154,6 +155,7 @@ export const youtube: PlatformAdapter = {
 
         messages.push({
           id: thread.id,
+            postId: videoId,
           platform: "youtube",
           type: "comment",
           senderName: comment.authorDisplayName || "YouTube user",
@@ -167,6 +169,73 @@ export const youtube: PlatformAdapter = {
       }
     }
     return messages;
+  },
+
+  async fetchPosts(context, cursor): Promise<SocialPostsPage> {
+    const channel = await youtubeGet(
+      "channels?part=contentDetails&mine=true",
+      context,
+    );
+    const uploadsId =
+      channel.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploadsId) return { posts: [] };
+
+    const query = new URLSearchParams({
+      part: "snippet,contentDetails",
+      playlistId: uploadsId,
+      maxResults: "25",
+    });
+    if (cursor) query.set("pageToken", cursor);
+    const playlist = await youtubeGet(`playlistItems?${query.toString()}`, context);
+    const videoIds = (playlist.items ?? [])
+      .map((item: { snippet?: { resourceId?: { videoId?: string } } }) => item.snippet?.resourceId?.videoId)
+      .filter((id: string | undefined): id is string => Boolean(id));
+
+    const videos = videoIds.length
+      ? await youtubeGet(
+          `videos?part=snippet,statistics&id=${videoIds.map(encodeURIComponent).join(",")}`,
+          context,
+        )
+      : { items: [] };
+    type VideoDetails = {
+      id: string;
+      snippet?: {
+        title?: string;
+        description?: string;
+        publishedAt?: string;
+        thumbnails?: Record<string, { url?: string }>;
+      };
+      statistics?: { likeCount?: string; commentCount?: string };
+    };
+    const videoItems = (videos.items ?? []) as VideoDetails[];
+    const videosById = new Map(
+      videoItems.map((video) => [video.id, video]),
+    );
+
+    const posts = videoIds.map((videoId: string) => {
+      const video = videosById.get(videoId);
+      const snippet = video?.snippet;
+      const thumbnails = snippet?.thumbnails ?? {};
+      const likeCount = Number(video?.statistics?.likeCount);
+      const commentCount = Number(video?.statistics?.commentCount);
+      return {
+        id: videoId,
+        platform: "youtube" as const,
+        caption: [snippet?.title, snippet?.description].filter(Boolean).join("\n"),
+        publishedAt: snippet?.publishedAt || "",
+        permalink: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+        mediaType: "video" as const,
+        videoId,
+        thumbnailUrl:
+          thumbnails.maxres?.url ||
+          thumbnails.high?.url ||
+          thumbnails.medium?.url ||
+          thumbnails.default?.url,
+        likeCount: Number.isFinite(likeCount) ? likeCount : undefined,
+        commentCount: Number.isFinite(commentCount) ? commentCount : undefined,
+      };
+    });
+    return { posts, nextCursor: playlist.nextPageToken };
   },
 
   async reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply> {

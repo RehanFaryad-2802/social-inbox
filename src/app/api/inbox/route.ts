@@ -19,13 +19,14 @@ function simpleError(error: unknown) {
   return "This account could not be loaded.";
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
 
   const userId = session.user.id;
+  const commentsOnly = new URL(request.url).searchParams.get("type") === "comments";
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
@@ -58,7 +59,7 @@ export async function GET() {
 
       const adapter = platforms[platform];
       for (const account of accounts) {
-        if (!adapter.fetchDirectMessages) {
+        if (commentsOnly || !adapter.fetchDirectMessages) {
           try {
             messages.push(...(await adapter.fetchMessages(account)));
           } catch (error) {
@@ -97,7 +98,7 @@ export async function GET() {
     }),
   );
 
-  for (const platform of ["facebook", "instagram"] as const) {
+  for (const platform of commentsOnly ? [] : ["facebook", "instagram"] as const) {
     if (
       connected.includes(platform) &&
       !messages.some((message) => message.platform === platform && message.type === "dm") &&

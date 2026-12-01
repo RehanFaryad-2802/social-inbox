@@ -19,6 +19,7 @@ export type InboxMessage = {
   text: string;
   time: string;
   link: string;
+  postId?: string;
   isRead?: boolean;
   isDone?: boolean;
   isStarred?: boolean;
@@ -28,6 +29,33 @@ export type InboxMessage = {
     kind: "youtube-comment" | "facebook-comment" | "facebook-dm" | "instagram-comment" | "instagram-dm";
     id: string;
   };
+};
+
+export type SocialPostMedia = {
+  id: string;
+  mediaType: "image" | "video";
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+};
+
+export type SocialPost = {
+  id: string;
+  platform: PlatformName;
+  caption: string;
+  publishedAt: string;
+  permalink: string;
+  mediaType: "image" | "video" | "carousel";
+  thumbnailUrl?: string;
+  mediaUrl?: string;
+  videoId?: string;
+  likeCount?: number;
+  commentCount?: number;
+  carouselItems?: SocialPostMedia[];
+};
+
+export type SocialPostsPage = {
+  posts: SocialPost[];
+  nextCursor?: string;
 };
 
 export type AccountContext = {
@@ -42,6 +70,7 @@ export type AccountContext = {
 export type PlatformAdapter = {
   connect(): string;
   fetchMessages(context: AccountContext): Promise<InboxMessage[]>;
+  fetchPosts?(context: AccountContext, cursor?: string): Promise<SocialPostsPage>;
   fetchDirectMessages?(context: AccountContext): Promise<InboxMessage[]>;
   reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply | void>;
   performCommentAction?(

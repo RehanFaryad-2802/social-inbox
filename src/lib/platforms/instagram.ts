@@ -3,6 +3,8 @@ import type {
   InboxMessage,
   InboxReply,
   PlatformAdapter,
+  SocialPost,
+  SocialPostsPage,
 } from "@/lib/platforms/types";
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
@@ -121,6 +123,7 @@ export const instagram: PlatformAdapter = {
           );
           messages.push({
             id: comment.id,
+            postId: post.id,
             platform: "instagram",
             type: "comment",
             senderName: comment.username || comment.from?.username || "Instagram user",
@@ -142,6 +145,89 @@ export const instagram: PlatformAdapter = {
     }
 
     return messages;
+  },
+
+  async fetchPosts(context, cursor): Promise<SocialPostsPage> {
+    const pages = await graphGet(
+      "me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
+      context.accessToken,
+    );
+    const cursorByAccount: Record<string, string> = cursor ? JSON.parse(cursor) : {};
+    const nextCursorByAccount: Record<string, string> = {};
+    const posts: SocialPost[] = [];
+    let hasInstagramAccount = false;
+
+    for (const page of pages.data ?? []) {
+      const instagramAccount = page.instagram_business_account;
+      if (!instagramAccount?.id) continue;
+      hasInstagramAccount = true;
+      const query = new URLSearchParams({
+        fields:
+          "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}",
+        limit: "10",
+      });
+      if (cursorByAccount[instagramAccount.id]) {
+        query.set("after", cursorByAccount[instagramAccount.id]);
+      }
+      const result = await graphGet(
+        `${instagramAccount.id}/media?${query.toString()}`,
+        page.access_token as string,
+      );
+
+      for (const media of result.data ?? []) {
+        const carouselItems = (media.children?.data ?? []).map(
+          (child: {
+            id: string;
+            media_type?: string;
+            media_url?: string;
+            thumbnail_url?: string;
+          }) => ({
+            id: child.id,
+            mediaType: child.media_type === "VIDEO" ? "video" as const : "image" as const,
+            mediaUrl: child.media_url,
+            thumbnailUrl: child.thumbnail_url || child.media_url,
+          }),
+        );
+        const likeCount = Number(media.like_count);
+        const commentCount = Number(media.comments_count);
+        posts.push({
+          id: media.id,
+          platform: "instagram",
+          caption: media.caption || "",
+          publishedAt: media.timestamp || "",
+          permalink: media.permalink || "https://www.instagram.com/",
+          mediaType:
+            media.media_type === "CAROUSEL_ALBUM"
+              ? "carousel"
+              : media.media_type === "VIDEO"
+                ? "video"
+                : "image",
+          mediaUrl: media.media_url,
+          thumbnailUrl: media.thumbnail_url || media.media_url,
+          likeCount: Number.isFinite(likeCount) ? likeCount : undefined,
+          commentCount: Number.isFinite(commentCount) ? commentCount : undefined,
+          carouselItems: media.media_type === "CAROUSEL_ALBUM" ? carouselItems : undefined,
+        });
+      }
+
+      if (result.paging?.next && result.paging?.cursors?.after) {
+        nextCursorByAccount[instagramAccount.id] = result.paging.cursors.after;
+      }
+    }
+
+    if (!hasInstagramAccount) {
+      throw new Error(
+        "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
+      );
+    }
+
+    return {
+      posts,
+      nextCursor:
+        Object.keys(nextCursorByAccount).length > 0
+          ? JSON.stringify(nextCursorByAccount)
+          : undefined,
+    };
   },
 
   async fetchDirectMessages(context: AccountContext): Promise<InboxMessage[]> {

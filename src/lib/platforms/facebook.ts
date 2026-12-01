@@ -3,6 +3,8 @@ import type {
   InboxMessage,
   InboxReply,
   PlatformAdapter,
+  SocialPost,
+  SocialPostsPage,
 } from "@/lib/platforms/types";
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
@@ -115,6 +117,7 @@ export const facebook: PlatformAdapter = {
           );
           messages.push({
             id: comment.id,
+            postId: post.id,
             platform: "facebook",
             type: "comment",
             senderName: comment.from?.name || "Facebook user",
@@ -132,6 +135,72 @@ export const facebook: PlatformAdapter = {
     }
 
     return messages;
+  },
+
+  async fetchPosts(context, cursor): Promise<SocialPostsPage> {
+    const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
+    const cursorByPage: Record<string, string> = cursor ? JSON.parse(cursor) : {};
+    const nextCursorByPage: Record<string, string> = {};
+    const posts: SocialPost[] = [];
+
+    for (const page of pages.data ?? []) {
+      const query = new URLSearchParams({
+        fields:
+          "id,message,created_time,permalink_url,full_picture,attachments{media,type,target,url,subattachments},likes.summary(true),comments.summary(true)",
+        limit: "10",
+      });
+      if (cursorByPage[page.id]) query.set("after", cursorByPage[page.id]);
+      const result = await graphGet(`${page.id}/posts?${query.toString()}`, page.access_token);
+
+      for (const post of result.data ?? []) {
+        const attachment = post.attachments?.data?.[0];
+        const isVideo =
+          String(attachment?.type ?? "").includes("video") ||
+          Boolean(attachment?.media?.source);
+        const isCarousel =
+          attachment?.type === "album" ||
+          (attachment?.subattachments?.data?.length ?? 0) > 1;
+        const carouselItems = (attachment?.subattachments?.data ?? []).map(
+          (item: {
+            target?: { id?: string };
+            media?: { source?: string; image?: { src?: string } };
+            type?: string;
+          }) => ({
+            id: item.target?.id || `${post.id}-${posts.length}`,
+            mediaType: item.type?.includes("video") || item.media?.source ? "video" as const : "image" as const,
+            mediaUrl: item.media?.source || item.media?.image?.src,
+            thumbnailUrl: item.media?.image?.src || item.media?.source,
+          }),
+        );
+        const likeCount = Number(post.likes?.summary?.total_count);
+        const commentCount = Number(post.comments?.summary?.total_count);
+        posts.push({
+          id: post.id,
+          platform: "facebook",
+          caption: post.message || "",
+          publishedAt: post.created_time || "",
+          permalink: post.permalink_url || `https://www.facebook.com/${post.id}`,
+          mediaType: isCarousel ? "carousel" : isVideo ? "video" : "image",
+          mediaUrl: attachment?.media?.source,
+          thumbnailUrl: attachment?.media?.image?.src || post.full_picture,
+          likeCount: Number.isFinite(likeCount) ? likeCount : undefined,
+          commentCount: Number.isFinite(commentCount) ? commentCount : undefined,
+          carouselItems: isCarousel ? carouselItems : undefined,
+        });
+      }
+
+      if (result.paging?.next && result.paging?.cursors?.after) {
+        nextCursorByPage[page.id] = result.paging.cursors.after;
+      }
+    }
+
+    return {
+      posts,
+      nextCursor:
+        Object.keys(nextCursorByPage).length > 0
+          ? JSON.stringify(nextCursorByPage)
+          : undefined,
+    };
   },
 
   async fetchDirectMessages(context: AccountContext): Promise<InboxMessage[]> {
