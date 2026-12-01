@@ -7,6 +7,7 @@ import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { isCacheSchemaMissing } from "@/lib/app-settings";
 import {
   readCacheSync,
   readCachedItems,
@@ -148,7 +149,7 @@ export async function GET(request: Request) {
     .select("items_per_page")
     .eq("user_id", userId)
     .maybeSingle();
-  if (pageSettingsError) {
+  if (pageSettingsError && !isCacheSchemaMissing(pageSettingsError)) {
     return NextResponse.json(
       { error: `Could not load inbox page settings. (${pageSettingsError.message})` },
       { status: 503 },
@@ -160,6 +161,13 @@ export async function GET(request: Request) {
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
+  if (pageSettingsError) {
+    errors.push({
+      platform: "youtube",
+      kind: "notice",
+      message: "Inbox settings and server cache need the Supabase cache/settings migration. Using the default page size for now.",
+    });
+  }
 
   if (!forceRefresh) {
     try {

@@ -22,6 +22,11 @@ export const defaultAppSettings: AppSettings = {
   avatarStyle: "initials",
 };
 
+export function isCacheSchemaMissing(error: { code?: string }) {
+  return ["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"]
+    .includes(error.code ?? "");
+}
+
 export function appSettingsFromRow(row: Record<string, unknown> | null): AppSettings {
   if (!row) return defaultAppSettings;
   return {

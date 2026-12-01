@@ -19,6 +19,9 @@ export default function ThemeToggle() {
   async function changeTheme(value: ThemeChoice) {
     setTheme(value);
     if (status !== "authenticated") return;
+    if (window.localStorage.getItem("social-inbox-settings-storage-available") === "false") {
+      return;
+    }
     try {
       const response = await fetch("/api/settings", {
         method: "PATCH",

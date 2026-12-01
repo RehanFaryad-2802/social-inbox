@@ -12,6 +12,8 @@ import { useTheme } from "@/components/theme-provider";
 type SettingsResponse = {
   settings: AppSettings;
   cacheStats: { items: number; bytes: number };
+  storageAvailable?: boolean;
+  warning?: string;
   error?: string;
 };
 
@@ -26,6 +28,7 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [storageAvailable, setStorageAvailable] = useState(true);
   const userId = session?.user?.id;
 
   async function loadSettings() {
@@ -34,6 +37,8 @@ export default function SettingsPage() {
     if (!response.ok) throw new Error(result.error || "Could not load settings.");
     setSettings(result.settings);
     setCacheStats(result.cacheStats);
+    setStorageAvailable(result.storageAvailable !== false);
+    setError(result.warning ?? "");
   }
 
   useEffect(() => {
@@ -46,6 +51,8 @@ export default function SettingsPage() {
         if (!active) return;
         setSettings(result.settings);
         setCacheStats(result.cacheStats);
+        setStorageAvailable(result.storageAvailable !== false);
+        setError(result.warning ?? "");
       })
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load settings.");
@@ -67,6 +74,7 @@ export default function SettingsPage() {
       const result = await response.json() as SettingsResponse;
       if (!response.ok) throw new Error(result.error || "Could not save settings.");
       setSettings(result.settings);
+      setStorageAvailable(result.storageAvailable !== false);
       if (result.settings.theme) setTheme(result.settings.theme);
       window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
       window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
@@ -100,7 +108,9 @@ export default function SettingsPage() {
   }
 
   if (status === "loading" || (status === "authenticated" && !settings)) {
-    return <main className="grid min-h-screen place-items-center text-sm text-[var(--muted)]"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" />Loading settings...</main>;
+    if (status === "loading" || !error) {
+      return <main className="grid min-h-screen place-items-center text-sm text-[var(--muted)]"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" />Loading settings...</main>;
+    }
   }
 
   if (!session) {
@@ -108,7 +118,19 @@ export default function SettingsPage() {
   }
 
   if (!settings) {
-    return <main className="mx-auto max-w-3xl p-4 text-[var(--foreground)]"><p role="alert">{error}</p></main>;
+    return (
+      <main className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
+        <section className="mx-auto max-w-3xl rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h1 className="text-xl font-bold">Settings unavailable</h1>
+          <p role="alert" className="mt-2 break-words text-sm text-rose-700">
+            {error || "Could not load settings."}
+          </p>
+          <Link href="/" className="mt-4 inline-flex rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
+            Back to Posts
+          </Link>
+        </section>
+      </main>
+    );
   }
 
   const update = (patch: Partial<AppSettings>) => void save({ ...settings, ...patch });
@@ -136,18 +158,18 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">Cache</h2>
             <label className="mt-4 flex items-center justify-between gap-3 text-sm">
               <span>Keep a private server and device cache</span>
-              <input type="checkbox" checked={settings.cacheEnabled} onChange={(event) => update({ cacheEnabled: event.target.checked })} disabled={saving} />
+              <input type="checkbox" checked={settings.cacheEnabled} onChange={(event) => update({ cacheEnabled: event.target.checked })} disabled={saving || !storageAvailable} />
             </label>
             <label className="mt-4 block text-sm">
               Delete cached data older than
-              <select className={selectClass} value={settings.cacheRetentionDays} onChange={(event) => update({ cacheRetentionDays: Number(event.target.value) as AppSettings["cacheRetentionDays"] })} disabled={saving}>
+              <select className={selectClass} value={settings.cacheRetentionDays} onChange={(event) => update({ cacheRetentionDays: Number(event.target.value) as AppSettings["cacheRetentionDays"] })} disabled={saving || !storageAvailable}>
                 <option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option><option value={0}>Never</option>
               </select>
             </label>
             <p className="mt-3 text-sm text-[var(--muted)]">
               Server cache: {cacheStats?.items ?? 0} items, {formatBytes(cacheStats?.bytes ?? 0)}.
             </p>
-            <button type="button" onClick={() => void clearCache()} disabled={clearing} className="mt-4 inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">
+            <button type="button" onClick={() => void clearCache()} disabled={clearing || !storageAvailable} className="mt-4 inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">
               <Trash2 className="h-4 w-4" />{clearing ? "Clearing..." : "Clear cache now"}
             </button>
           </section>
@@ -156,7 +178,7 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">Refresh</h2>
             <label className="mt-3 block text-sm">
               Auto refresh
-              <select className={selectClass} value={settings.refreshIntervalMinutes} onChange={(event) => update({ refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"] })} disabled={saving}>
+              <select className={selectClass} value={settings.refreshIntervalMinutes} onChange={(event) => update({ refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"] })} disabled={saving || !storageAvailable}>
                 <option value={0}>Off</option><option value={1}>Every minute</option><option value={5}>Every 5 minutes</option><option value={15}>Every 15 minutes</option>
               </select>
             </label>
@@ -166,19 +188,19 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">Display</h2>
             <label className="mt-3 block text-sm">
               Items per page
-              <select className={selectClass} value={settings.itemsPerPage} onChange={(event) => update({ itemsPerPage: Number(event.target.value) as AppSettings["itemsPerPage"] })} disabled={saving}>
+              <select className={selectClass} value={settings.itemsPerPage} onChange={(event) => update({ itemsPerPage: Number(event.target.value) as AppSettings["itemsPerPage"] })} disabled={saving || !storageAvailable}>
                 <option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
               </select>
             </label>
             <label className="mt-3 block text-sm">
               Theme
-              <select className={selectClass} value={settings.theme} onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })} disabled={saving}>
+              <select className={selectClass} value={settings.theme} onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })} disabled={saving || !storageAvailable}>
                 <option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option>
               </select>
             </label>
             <label className="mt-3 block text-sm">
               Default avatar style
-              <select className={selectClass} value={settings.avatarStyle} onChange={(event) => update({ avatarStyle: event.target.value as AppSettings["avatarStyle"] })} disabled={saving}>
+              <select className={selectClass} value={settings.avatarStyle} onChange={(event) => update({ avatarStyle: event.target.value as AppSettings["avatarStyle"] })} disabled={saving || !storageAvailable}>
                 <option value="initials">Initials</option><option value="icon">Icon</option><option value="colorful">Colorful</option>
               </select>
             </label>

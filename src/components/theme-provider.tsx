@@ -50,6 +50,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         if (active && (result.settings?.theme === "light" ||
           result.settings?.theme === "dark" ||
           result.settings?.theme === "system")) {
+          window.localStorage.setItem(
+            "social-inbox-settings-storage-available",
+            String(result.storageAvailable !== false),
+          );
           setTheme(result.settings.theme);
           if (typeof result.settings.avatarStyle === "string") {
             window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import {
   appSettingsFromRow,
+  defaultAppSettings,
+  isCacheSchemaMissing,
   mergeAppSettings,
   type AppSettings,
 } from "@/lib/app-settings";
@@ -27,8 +29,13 @@ async function loadSettings(userId: string) {
     .select("*")
     .eq("user_id", userId)
     .maybeSingle();
-  if (error) throw new Error(`Could not load settings. Run the cache and settings SQL migration. (${error.message})`);
-  return appSettingsFromRow(data);
+  if (error) {
+    if (isCacheSchemaMissing(error)) {
+      return { settings: defaultAppSettings, storageAvailable: false };
+    }
+    throw new Error(`Could not load settings. (${error.message})`);
+  }
+  return { settings: appSettingsFromRow(data), storageAvailable: true };
 }
 
 export async function GET() {
@@ -39,18 +46,40 @@ export async function GET() {
   try {
     const userId = session.user.id;
     const supabase = getSupabaseAdmin();
-    const settings = await loadSettings(userId);
+    const stored = await loadSettings(userId);
+    if (!stored.storageAvailable) {
+      return NextResponse.json(
+        {
+          settings: stored.settings,
+          cacheStats: { items: 0, bytes: 0 },
+          storageAvailable: false,
+          warning: "Settings and server caching are unavailable until the Supabase cache/settings migration is applied.",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const { data: cacheRows, error: cacheError } = await supabase.rpc(
       "social_inbox_cache_stats",
       { target_user_id: userId },
     );
+    if (cacheError && isCacheSchemaMissing(cacheError)) {
+      return NextResponse.json(
+        {
+          settings: stored.settings,
+          cacheStats: { items: 0, bytes: 0 },
+          storageAvailable: false,
+          warning: "Cache storage is unavailable until the Supabase cache/settings migration is applied.",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (cacheError) throw new Error(`Could not read cache size. (${cacheError.message})`);
     const cacheStats = {
       items: Number(Array.isArray(cacheRows) ? cacheRows[0]?.item_count ?? 0 : 0),
       bytes: Number(Array.isArray(cacheRows) ? cacheRows[0]?.byte_count ?? 0 : 0),
     };
     return NextResponse.json(
-      { settings, cacheStats },
+      { settings: stored.settings, cacheStats, storageAvailable: true },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -76,7 +105,14 @@ export async function PATCH(request: Request) {
   const userId = session.user.id;
   try {
     const supabase = getSupabaseAdmin();
-    const previousSettings = await loadSettings(userId);
+    const stored = await loadSettings(userId);
+    if (!stored.storageAvailable) {
+      return NextResponse.json(
+        { error: "Apply the Supabase cache/settings migration before saving settings." },
+        { status: 503 },
+      );
+    }
+    const previousSettings = stored.settings;
     const settings = mergeAppSettings(previousSettings, patch);
     if (!settings) {
       return NextResponse.json({ error: "Choose valid settings values." }, { status: 400 });
