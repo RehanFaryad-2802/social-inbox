@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Moon, Sun, Trash2 } from "lucide-react";
+import { ArrowLeft, Moon, Trash2 } from "lucide-react";
 import type { AppSettings } from "@/lib/app-settings";
 import { clearClientCache } from "@/lib/client-cache";
-import ThemeToggle from "@/components/theme-toggle";
 import { useTheme } from "@/components/theme-provider";
 
 type SettingsResponse = {
@@ -22,7 +21,7 @@ const selectClass =
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
-  const { setTheme, theme } = useTheme();
+  const { setTheme } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [cacheStats, setCacheStats] = useState<SettingsResponse["cacheStats"] | null>(null);
   const [error, setError] = useState("");
@@ -137,7 +136,7 @@ export default function SettingsPage() {
 
   return (
     <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
-      <div className="mobile-padding max-w-2xl mx-auto">
+      <div className="mx-auto max-w-2xl px-3 sm:px-5">
         <header className="border-b border-[var(--border)] bg-[var(--surface)] mb-5">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
             <div>
@@ -145,9 +144,8 @@ export default function SettingsPage() {
               <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
             </div>
             <div className="flex items-center gap-2">
-              <ThemeToggle />
-              <Link href="/" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
-                <ArrowLeft className="h-4 w-4" /> Posts
+                <Link href="/profile" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
+                  <ArrowLeft className="h-4 w-4" /> Profile
               </Link>
             </div>
           </div>
@@ -155,10 +153,10 @@ export default function SettingsPage() {
 
         {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
 
-        <div className="space-y-4">
+        <div className="space-y-5">
           {/* Cache Section */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold mb-3">Cache</h2>
+          <section className="app-card p-4 sm:p-6">
+            <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">Cache</h2>
             <div className="space-y-3">
               <label className="flex items-center justify-between gap-3 text-sm">
                 <span>Keep a private server and device cache</span>
@@ -202,8 +200,8 @@ export default function SettingsPage() {
           </section>
 
           {/* Refresh Section */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold mb-3">Refresh</h2>
+          <section className="app-card p-4 sm:p-6">
+            <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">Refresh</h2>
             <div className="space-y-2">
               <label className="text-sm">
                 Auto refresh
@@ -225,8 +223,8 @@ export default function SettingsPage() {
           </section>
 
           {/* Display Section */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-            <h2 className="text-lg font-semibold mb-3">Display</h2>
+          <section className="app-card p-4 sm:p-6">
+            <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">Display</h2>
             <div className="space-y-3">
               <label className="text-sm">
                 Items per page
@@ -276,6 +274,16 @@ export default function SettingsPage() {
                 </select>
               </label>
             </div>
+          </section>
+
+          <section className="app-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold">Connected platforms</h2>
+              <p className="text-sm text-[var(--muted)]">Connect or disconnect your social accounts from Profile.</p>
+            </div>
+            <Link href="/profile#profile-connections" className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
+              Manage connections
+            </Link>
           </section>
         </div>
       </div>

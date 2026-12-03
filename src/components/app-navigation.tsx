@@ -2,172 +2,70 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import ThemeToggle from "@/components/theme-toggle";
+import { useSession } from "next-auth/react";
+import { Inbox, LayoutGrid, Settings } from "lucide-react";
+import Avatar from "@/components/avatar";
 
-export default function AppNavigation({ email }: { email?: string | null }) {
+const tabs = [
+  { href: "/", label: "Posts", icon: LayoutGrid },
+  { href: "/inbox", label: "Inbox", icon: Inbox },
+];
+
+export default function AppNavigation() {
   const pathname = usePathname();
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const tabs = [
-    { href: "/", label: "Posts", icon: "LayoutDashboard" },
-    { href: "/inbox", label: "Inbox", icon: "MessageCircle" },
-    { href: "/connections", label: "Connections", icon: "Link" },
-    { href: "/settings", label: "Settings", icon: "Settings" },
-  ];
+  const { data: session } = useSession();
+  const name = session?.user?.name || "Profile";
 
   return (
-    <div>
-      <header className="border-b border-slate-200 bg-white/90 backdrop-blur-sm shadow-sm">
-        <div className="mx-auto max-w-2xl flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link href="/" className="shrink-0 text-xl font-bold text-slate-950 hover:text-accent transition-colors">
-              Social Inbox
+    <>
+      <header className="app-header sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 shadow-sm backdrop-blur">
+        <div className="mx-auto flex h-[52px] max-w-7xl items-center justify-between px-4">
+          <Link href="/" className="truncate text-base font-bold tracking-tight text-[var(--foreground)]">
+            Social Inbox
+          </Link>
+          <div className="flex items-center gap-1">
+            <Link
+              href="/settings"
+              aria-label="Settings"
+              title="Settings"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] ${pathname === "/settings" ? "bg-[var(--surface-muted)] text-[var(--foreground)]" : ""}`}
+            >
+              <Settings className="h-5 w-5" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/profile"
+              aria-label="Profile"
+              title="Profile"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full ring-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${pathname === "/profile" ? "ring-2 ring-emerald-600" : ""}`}
+            >
+              <Avatar
+                name={name}
+                src={session?.user?.image ?? undefined}
+                className="h-8 w-8 text-xs"
+              />
             </Link>
           </div>
-
-          {/* Mobile menu toggle button */}
-          <button
-            onClick={() => setMobileOpen(true)}
-            aria-label="Open menu"
-            className="sm:hidden rounded-lg p-2 text-slate-500 hover:text-slate-700 transition-colors"
-          >
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
         </div>
       </header>
 
-      {/* Mobile bottom navigation - visible on mobile */}
-      <nav
-        className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-lg mobile-nav-height sm:hidden"
-        aria-label="Main navigation"
-      >
-        <div className="flex items-center justify-around px-2 py-1">
-            {tabs.map((tab) => {
-              const active = pathname === tab.href;
-              return (
-                <Link
-                  key={tab.href}
-                  href={tab.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex flex-col items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${active
-                    ? "text-accent"
-                    : "text-slate-500 hover:text-accent"}
-                 `}
-                >
-                  <svg
-                    className={`h-5 w-5 ${active ? "text-accent" : "text-slate-400"} mb-1`}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M3 3v18"></path>
-                    <path d="M21 3v18"></path>
-                    <path d="M3 15h18"></path>
-                  </svg>
-                  <span className={`capitalize text-xs ${active ? "font-medium" : "text-slate-500"}`}>{tab.label}</span>
-                </Link>
-              );
-            })}
-        </div>
-      </nav>
-
-      {/* Desktop navigation - visible on larger screens */}
-      <nav className="hidden items-center gap-2 sm:flex" aria-label="Main navigation">
-          {tabs.map((tab) => {
-            const active = pathname === tab.href;
+      <nav className="app-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/95 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] backdrop-blur" aria-label="Main navigation">
+        <div className="mx-auto flex h-14 max-w-lg items-center justify-around px-3">
+          {tabs.map(({ href, label, icon: Icon }) => {
+            const active = pathname === href || (href === "/inbox" && pathname.startsWith("/inbox/"));
             return (
               <Link
-                key={tab.href}
-                href={tab.href}
+                key={href}
+                href={href}
                 aria-current={active ? "page" : undefined}
-                className={`nav-link ${active ? "bg-accent text-white" : ""} relative`}
+                className={`flex min-w-24 flex-col items-center justify-center gap-1 rounded-xl px-5 py-1 text-xs font-semibold ${active ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)] hover:text-[var(--foreground)]"}`}
               >
-                <svg
-                  className={`h-4 w-4 ${active ? "invert" : "slate-500"} mr-1`}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  {tab.label === "Posts"
-                    ? `<path d="M3 3v18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5"></path>`
-                    : tab.label === "Inbox"
-                    ? `<path d="M14 2H6a2 2 0 0 0-2 2v7"></path>
-                        <path d="M16 2h5v20h-5V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7"></path>`
-                    : tab.label === "Connections"
-                    ? `<path d="M21 3v18a2 2 0 0 0-2-2h-6l-2-8H5a2 2 0 0 0-2 2v8"></path>`
-                    : `<path d="M3 3v18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5"></path>`
-                  }
-                </svg>
-                <span className="hidden sm:text-xs">{tab.label}</span>
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                {label}
               </Link>
             );
           })}
-      </nav>
-
-      {/* Full-screen mobile menu when opened */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 bg-white/90 backdrop-blur-sm left-0 duration-300 ease-out">
-          <div className="h-full w-full flex flex-col pt-20 px-4 sm:px-6">
-            <button
-              onClick={() => setMobileOpen(false)}
-              aria-label="Close menu"
-              className="absolute top-4 right-4 rounded-full p-1 hover:bg-slate-100 transition-colors"
-            >
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
-            {tabs.map((tab) => {
-              const active = pathname === tab.href;
-              return (
-                <div
-                  key={tab.href}
-                  className="py-3 px-2 rounded-md hover:bg-slate-50 transition-colors"
-                >
-                  <Link
-                    href={tab.href}
-                    aria-current={active ? "page" : undefined}
-                    className={`block px-3 py-2 rounded text-lg font-medium text-slate-950 ${active
-                      ? "bg-accent text-white"
-                      : "text-slate-600 hover:text-accent"}
-                    }`}
-                  >
-                    {tab.label}
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
         </div>
-      )}
-    </div>
+      </nav>
+    </>
   );
 }

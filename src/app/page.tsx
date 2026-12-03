@@ -1,6 +1,5 @@
 import { Suspense } from "react";
 import PostsClient from "@/app/posts-client";
-import AppNavigation from "@/components/app-navigation";
 import type { PlatformName } from "@/lib/platforms/types";
 
 const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
@@ -24,7 +23,6 @@ export default function PostsPage({ searchParams }: PageProps<"/">) {
     <Suspense
       fallback={
         <main className="min-h-screen bg-slate-50 pb-16 sm:pb-0 overflow-x-hidden">
-          <AppNavigation />
           <div className="mx-auto max-w-6xl animate-pulse space-y-3 px-4 py-6" aria-label="Loading posts">
             <div className="h-7 w-40 rounded bg-slate-200" />
             <div className="h-48 rounded-xl bg-white" />

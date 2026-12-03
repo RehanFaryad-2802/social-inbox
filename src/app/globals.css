@@ -2,7 +2,7 @@
 
 :root {
   color-scheme: light;
-  --background: #ffffff;
+  --background: #f3f5f8;
   --foreground: #0f172a;
   --surface: #ffffff;
   --surface-muted: #f1f5f9;
@@ -95,8 +95,68 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  overflow-x: hidden;
 }
 
 :root .bg-slate-50 {
   background-color: var(--background);
+}
+
+.app-page-content {
+  min-height: calc(100vh - 52px);
+  padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  overflow-x: clip;
+}
+
+.app-bottom-nav {
+  height: calc(56px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.app-header > div {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+.app-page-content > main {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.app-card {
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 5%);
+}
+
+.filter-drawer {
+  animation: filter-drawer-in 180ms ease-out;
+}
+
+@keyframes filter-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+:root[data-theme="dark"] .app-card {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
+}
+
+@media (min-width: 768px) {
+  .app-page-content {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-drawer {
+    animation: none;
+  }
 }

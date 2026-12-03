@@ -1,0 +1,323 @@
+"use client";
+
+import Link from "next/link";
+import { signOut, useSession } from "next-auth/react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Database,
+  LoaderCircle,
+  LogOut,
+  MessageCircle,
+  MessagesSquare,
+  Plus,
+  RefreshCw,
+  Send,
+  Unplug,
+} from "lucide-react";
+import Avatar from "@/components/avatar";
+import AuthButtons from "@/components/auth-buttons";
+import PlatformIcon from "@/components/platform-icon";
+import { clearClientCache } from "@/lib/client-cache";
+import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
+
+type Connection = {
+  platform: PlatformName;
+  connected: boolean;
+  accountName: string;
+  error?: string;
+};
+
+type ProfileStats = {
+  posts: number;
+  comments: number;
+  unread: number;
+  dms: number;
+  repliedToday: number;
+};
+
+type SettingsSummary = {
+  cacheStats: { items: number; bytes: number };
+  warning?: string;
+  error?: string;
+};
+
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+
+function isUnread(message: InboxMessage) {
+  return !message.isRead && !(message.type === "dm" && message.senderName === "You");
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function ProfilePage() {
+  const { data: session, status } = useSession();
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [stats, setStats] = useState<ProfileStats | null>(null);
+  const [cache, setCache] = useState<SettingsSummary | null>(null);
+  const [loadingConnections, setLoadingConnections] = useState(true);
+  const [busy, setBusy] = useState<PlatformName | null>(null);
+  const [error, setError] = useState("");
+
+  const loadConnections = useCallback(async () => {
+    setLoadingConnections(true);
+    try {
+      const response = await fetch("/api/connections", { cache: "no-store" });
+      const result = await response.json() as { connections: Connection[]; error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not load connections.");
+      setConnections(result.connections);
+    } finally {
+      setLoadingConnections(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    let active = true;
+
+    void Promise.all([
+      fetch("/api/posts", { cache: "no-store" }),
+      fetch("/api/inbox", { cache: "no-store" }),
+      fetch("/api/settings", { cache: "no-store" }),
+      fetch("/api/connections", { cache: "no-store" }),
+    ])
+      .then(async ([postsResponse, inboxResponse, settingsResponse, connectionsResponse]) => {
+        const [postsResult, inboxResult, settingsResult, connectionsResult] = await Promise.all([
+          postsResponse.json() as Promise<{ posts: SocialPost[]; error?: string }>,
+          inboxResponse.json() as Promise<{ messages: InboxMessage[]; error?: string }>,
+          settingsResponse.json() as Promise<SettingsSummary>,
+          connectionsResponse.json() as Promise<{ connections: Connection[]; error?: string }>,
+        ]);
+        if (!postsResponse.ok) throw new Error(postsResult.error || "Could not load profile statistics.");
+        if (!inboxResponse.ok) throw new Error(inboxResult.error || "Could not load profile statistics.");
+        if (!settingsResponse.ok) throw new Error(settingsResult.error || "Could not load cache summary.");
+        if (!connectionsResponse.ok) throw new Error(connectionsResult.error || "Could not load connections.");
+        if (!active) return;
+
+        const messages = inboxResult.messages;
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        setStats({
+          posts: postsResult.posts.length,
+          comments: messages.filter((message) => message.type === "comment").length,
+          unread: messages.filter(isUnread).length,
+          dms: messages.filter((message) => message.type === "dm").length,
+          repliedToday: messages.filter((message) =>
+            message.isReplied && (Date.parse(message.time) || 0) >= startOfToday.getTime(),
+          ).length,
+        });
+        setCache(settingsResult);
+        setConnections(connectionsResult.connections);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load your profile.");
+      })
+      .finally(() => {
+        if (active) setLoadingConnections(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  async function disconnect(platform: PlatformName) {
+    setBusy(platform);
+    setError("");
+    try {
+      const response = await fetch("/api/connections", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || `Could not disconnect ${platform}.`);
+      if (session?.user?.id) await clearClientCache(session.user.id);
+      await loadConnections();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not disconnect ${platform}.`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function connect(platform: PlatformName) {
+    const routes: Record<PlatformName, string> = {
+      youtube: "/api/connect/google",
+      facebook: "/api/connect/facebook",
+      instagram: "/api/connect/facebook",
+    };
+    window.location.assign(routes[platform]);
+  }
+
+  if (status === "loading") {
+    return <main className="grid min-h-[70vh] place-items-center text-sm text-[var(--muted)]">Loading profile...</main>;
+  }
+
+  if (!session) {
+    return (
+      <main className="px-4 py-10">
+        <section className="app-card mx-auto w-full max-w-md p-6">
+          <h1 className="text-xl font-bold">Sign in to Social Inbox</h1>
+          <p className="mt-2 text-sm text-[var(--muted)]">Sign in to view your account profile and connected platforms.</p>
+          <div className="mt-5"><AuthButtons /></div>
+        </section>
+      </main>
+    );
+  }
+
+  const name = session.user?.name || "Social Inbox account";
+  const image = session.user?.image ?? undefined;
+  const statCards = [
+    { label: "Posts", value: stats?.posts, icon: MessagesSquare },
+    { label: "Comments", value: stats?.comments, icon: MessageCircle },
+    { label: "Unread", value: stats?.unread, icon: CheckCircle2 },
+    { label: "DMs", value: stats?.dms, icon: Send },
+    { label: "Replied today", value: stats?.repliedToday, icon: RefreshCw },
+  ];
+
+  return (
+    <main className="min-h-screen bg-[var(--background)] px-3 py-4 text-[var(--foreground)] sm:px-5 sm:py-6">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <header className="flex min-w-0 items-center gap-4">
+          <Avatar name={name} src={image} className="h-16 w-16 text-xl" />
+          <div className="min-w-0">
+            <h1 className="break-words text-xl font-bold sm:text-2xl">{name}</h1>
+            <p className="break-all text-sm text-[var(--muted)]">{session.user?.email || "No email available"}</p>
+          </div>
+        </header>
+
+        {error && (
+          <p role="alert" className="break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+            {error}
+          </p>
+        )}
+
+        <section aria-labelledby="profile-stats">
+          <h2 id="profile-stats" className="mb-3 text-lg font-bold">Overview</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {statCards.map(({ label, value, icon: Icon }) => (
+              <article key={label} className="app-card min-w-0 p-4">
+                <Icon className="h-5 w-5 text-emerald-700" aria-hidden="true" />
+                <p className="mt-3 text-xs font-medium text-[var(--muted)]">{label}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums">{value ?? "—"}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section id="profile-connections" aria-labelledby="profile-connections">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h2 id="profile-connections" className="text-lg font-bold">Connected platforms</h2>
+              <p className="text-sm text-[var(--muted)]">Manage the social accounts linked to this inbox.</p>
+            </div>
+            <Link href="/profile#profile-connections" className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-emerald-700 hover:underline">
+              Manage <ArrowUpRight className="h-4 w-4" />
+            </Link>
+          </div>
+          <div className="app-card divide-y divide-[var(--border)] px-4">
+            {loadingConnections && connections.length === 0 ? (
+              <div className="flex items-center gap-2 py-5 text-sm text-[var(--muted)]">
+                <LoaderCircle className="h-4 w-4 animate-spin" /> Loading connections...
+              </div>
+            ) : platforms.map((platform) => {
+              const connection = connections.find((item) => item.platform === platform);
+              const connected = connection?.connected ?? false;
+              return (
+                <div key={platform} className="flex min-w-0 items-center justify-between gap-3 py-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PlatformIcon platform={platform} />
+                    <div className="min-w-0">
+                      <p className="font-semibold capitalize">{platform}</p>
+                      <p className="truncate text-sm text-[var(--muted)]">
+                        {connection?.error || (connected ? connection?.accountName : "Not connected")}
+                      </p>
+                    </div>
+                  </div>
+                  {connected ? (
+                    <button
+                      type="button"
+                      disabled={busy === platform}
+                      onClick={() => void disconnect(platform)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold disabled:opacity-50 sm:text-sm"
+                    >
+                      {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />}
+                      Disconnect
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy === platform}
+                      onClick={() => connect(platform)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:text-sm"
+                    >
+                      {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                      Connect
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section aria-labelledby="profile-cache">
+          <h2 id="profile-cache" className="mb-3 text-lg font-bold">Cache</h2>
+          <div className="app-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <Database className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+              <div className="min-w-0">
+                <p className="font-semibold">Server cache summary</p>
+                <p className="break-words text-sm text-[var(--muted)]">
+                  {cache
+                    ? `${cache.cacheStats.items.toLocaleString()} items · ${formatBytes(cache.cacheStats.bytes)}`
+                    : "Loading cache summary..."}
+                </p>
+                {cache?.warning && <p className="mt-1 text-xs text-amber-700">{cache.warning}</p>}
+              </div>
+            </div>
+            <Link href="/settings" className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
+              Cache settings <ArrowUpRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </section>
+
+        <section aria-labelledby="profile-legal">
+          <h2 id="profile-legal" className="mb-3 text-lg font-bold">Privacy and legal</h2>
+          <nav className="app-card grid divide-y divide-[var(--border)] px-4 sm:grid-cols-3 sm:divide-x sm:divide-y-0" aria-label="Privacy and legal links">
+            <Link href="/privacy" className="py-3 text-sm font-semibold hover:text-emerald-700 sm:px-3">Privacy policy</Link>
+            <Link href="/terms" className="py-3 text-sm font-semibold hover:text-emerald-700 sm:px-3">Terms of service</Link>
+            <Link href="/data-deletion" className="py-3 text-sm font-semibold hover:text-emerald-700 sm:px-3">Data deletion</Link>
+          </nav>
+        </section>
+
+        <section aria-labelledby="profile-account" className="border-t border-[var(--border)] pt-5">
+          <h2 id="profile-account" className="mb-3 text-lg font-bold">Account</h2>
+          <div className="app-card flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <p className="font-semibold">{name}</p>
+              <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Are you sure you want to sign out?")) {
+                  void signOut({ callbackUrl: "/" });
+                }
+              }}
+              className="inline-flex items-center gap-2 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold sm:self-auto"
+            >
+              <LogOut className="h-4 w-4" /> Sign out
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

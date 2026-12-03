@@ -9,7 +9,7 @@ import {
   AlertCircle,
   ChevronDown,
   ExternalLink,
-  Menu,
+  Filter,
   MessageCircle,
   MoreHorizontal,
   Copy,
@@ -23,7 +23,6 @@ import {
   X,
 } from "lucide-react";
 import type { InboxMessage, InboxReply, PlatformName } from "@/lib/platforms/types";
-import AppNavigation from "@/components/app-navigation";
 import AuthButtons from "@/components/auth-buttons";
 import Avatar from "@/components/avatar";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
@@ -54,6 +53,14 @@ type StatusFilter = "inbox" | "starred" | "done";
 type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
+type InboxFilters = {
+  platform: PlatformFilter;
+  type: TypeFilter;
+  read: ReadFilter;
+  status: StatusFilter;
+  date: DateFilter;
+  sort: SortOrder;
+};
 type InboxRow =
   | { kind: "heading"; key: string; label: string; count: number }
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
@@ -68,6 +75,14 @@ const dateFilters: Array<{ value: DateFilter; label: string }> = [
   { value: "7days", label: "7 days" },
   { value: "30days", label: "30 days" },
 ];
+const defaultInboxFilters: InboxFilters = {
+  platform: "all",
+  type: "dm",
+  read: "all",
+  status: "inbox",
+  date: "all",
+  sort: "newest",
+};
 
 function messageTime(message: InboxMessage) {
   return Date.parse(message.time) || 0;
@@ -130,6 +145,8 @@ export default function InboxPage() {
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [stateActionError, setStateActionError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [draftFilters, setDraftFilters] = useState<InboxFilters>(defaultInboxFilters);
+  const [filtersReady, setFiltersReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [currentTime, setCurrentTime] = useState(0);
   const [savedReplies, setSavedReplies] = useState<SavedReply[]>([]);
@@ -148,6 +165,46 @@ export default function InboxPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
   const inboxListRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("social-inbox-inbox-filters");
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<InboxFilters>;
+        const restored: InboxFilters = {
+          platform: platformFilters.includes(parsed.platform as PlatformFilter) ? parsed.platform as PlatformFilter : "all",
+          type: parsed.type === "comment" ? "comment" : "dm",
+          read: parsed.read === "unread" ? "unread" : "all",
+          status: statusFilters.includes(parsed.status as StatusFilter) ? parsed.status as StatusFilter : "inbox",
+          date: dateFilters.some((item) => item.value === parsed.date) ? parsed.date as DateFilter : "all",
+          sort: parsed.sort === "oldest" ? "oldest" : "newest",
+        };
+        setPlatformFilter(restored.platform);
+        setTypeFilter(restored.type);
+        setReadFilter(restored.read);
+        setStatusFilter(restored.status);
+        setDateFilter(restored.date);
+        setSortOrder(restored.sort);
+        setDraftFilters(restored);
+      }
+    } catch (error) {
+      console.error("Could not restore inbox filters:", error);
+    } finally {
+      setFiltersReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    window.localStorage.setItem("social-inbox-inbox-filters", JSON.stringify({
+      platform: platformFilter,
+      type: typeFilter,
+      read: readFilter,
+      status: statusFilter,
+      date: dateFilter,
+      sort: sortOrder,
+    }));
+  }, [dateFilter, filtersReady, platformFilter, readFilter, sortOrder, statusFilter, typeFilter]);
   const [replyText, setReplyText] = useState<Record<string, string>>({});
   const [replyOpen, setReplyOpen] = useState<Record<string, boolean>>({});
   const [expandedText, setExpandedText] = useState<Record<string, boolean>>({});
@@ -676,6 +733,11 @@ export default function InboxPage() {
       platformComments.filter((message) => message.isDone).length +
       platformConversations.filter((conversation) => conversation.isDone).length,
   }), [platformComments, platformConversations]);
+  const typeCounts = useMemo(() => ({
+    all: platformComments.length + platformConversations.length,
+    comment: platformComments.length,
+    dm: platformConversations.length,
+  }), [platformComments.length, platformConversations.length]);
   const unreadCount = useMemo(
     () =>
       allMessages.filter((message) => message.type === "comment" && isUnreadMessage(message)).length +
@@ -691,6 +753,39 @@ export default function InboxPage() {
     () => allMessages.filter((message) => message.isReplied).length,
     [allMessages],
   );
+  const activeFilterCount = [
+    platformFilter !== "all",
+    typeFilter !== "dm",
+    readFilter !== "all",
+    statusFilter !== "inbox",
+    dateFilter !== "all",
+    sortOrder !== "newest",
+  ].filter(Boolean).length;
+
+  function applyFilters() {
+    setPlatformFilter(draftFilters.platform);
+    setTypeFilter(draftFilters.type);
+    setReadFilter(draftFilters.read);
+    setStatusFilter(draftFilters.status);
+    setDateFilter(draftFilters.date);
+    setSortOrder(draftFilters.sort);
+    setSelectedConversationKey(null);
+    setSelectedMessageKey("");
+    setSidebarOpen(false);
+  }
+
+  function resetFilters() {
+    setDraftFilters(defaultInboxFilters);
+    setPlatformFilter(defaultInboxFilters.platform);
+    setTypeFilter(defaultInboxFilters.type);
+    setReadFilter(defaultInboxFilters.read);
+    setStatusFilter(defaultInboxFilters.status);
+    setDateFilter(defaultInboxFilters.date);
+    setSortOrder(defaultInboxFilters.sort);
+    setSelectedConversationKey(null);
+    setSelectedMessageKey("");
+    setSidebarOpen(false);
+  }
 
   useEffect(() => {
     document.title = unreadCount > 0 ? `(${unreadCount}) social-inbox` : "social-inbox";
@@ -740,8 +835,7 @@ export default function InboxPage() {
 
   if (status === "loading") {
     return (
-      <main className="min-h-screen bg-slate-50 pb-16 sm:pb-0">
-        <AppNavigation />
+      <main className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain bg-[var(--background)] pb-16 text-[var(--foreground)] sm:pb-0">
         <div className="grid min-h-[50vh] place-items-center text-sm text-slate-500">Loading...</div>
       </main>
     );
@@ -749,8 +843,7 @@ export default function InboxPage() {
 
   if (!session) {
     return (
-      <main className="min-h-screen bg-slate-50 px-4 pb-16 sm:pb-0">
-        <AppNavigation />
+      <main className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain bg-[var(--background)] px-4 pb-16 text-[var(--foreground)] sm:pb-0">
         <div className="grid min-h-[70vh] place-items-center">
           <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h1 className="text-2xl font-bold text-slate-950">Sign in to Social Inbox</h1>
@@ -770,10 +863,53 @@ export default function InboxPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 pb-16 sm:pb-0">
-      <AppNavigation email={session.user?.email} />
-
-      <div className="mx-auto max-w-6xl px-4 py-6">
+    <main ref={inboxListRef} className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-x-clip overflow-y-auto overscroll-contain bg-[var(--background)] pb-16 text-[var(--foreground)] sm:pb-0">
+      <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
+        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">Inbox</h1>
+            {lastUpdated && (
+              <span className="truncate text-[11px] text-[var(--muted)]">
+                Last updated {new Date(lastUpdated).toLocaleTimeString()}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setDraftFilters({
+                  platform: platformFilter,
+                  type: typeFilter,
+                  read: readFilter,
+                  status: statusFilter,
+                  date: dateFilter,
+                  sort: sortOrder,
+                });
+                setSidebarOpen(true);
+              }}
+              aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
+              aria-expanded={sidebarOpen}
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+            >
+              <Filter className="h-4 w-4" aria-hidden="true" />
+              {activeFilterCount > 0 && (
+                <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadInbox(true)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+              aria-label="Refresh inbox"
+              title="Refresh inbox"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
+        </div>
         {data?.errors.map((error, index) => (
           <div
             key={`${error.platform}-${error.kind || "error"}-${index}`}
@@ -805,88 +941,23 @@ export default function InboxPage() {
           </div>
         )}
 
-        <nav className="mb-4 flex gap-1 rounded-xl border border-slate-200 bg-white p-1" aria-label="Inbox sections">
-          {([
-            { value: "dm", label: "Direct messages", count: platformConversations.length },
-            { value: "comment", label: "Comments", count: platformComments.length },
-          ] as const).map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => {
-                setTypeFilter(tab.value);
-                setSelectedConversationKey(null);
-                setSelectedMessageKey("");
-              }}
-              aria-current={typeFilter === tab.value ? "page" : undefined}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${
-                typeFilter === tab.value
-                  ? "bg-slate-950 text-white"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {tab.label} <span className="ml-1 opacity-70">{tab.count}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="mb-3 flex items-center justify-between md:hidden">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((open) => !open)}
-            aria-expanded={sidebarOpen}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
-          >
-            {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            Filters
-          </button>
-          <button onClick={() => void loadInbox(true)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          {lastUpdated && (
-            <span className="text-[11px] text-slate-400">
-              Updated {new Date(lastUpdated).toLocaleTimeString()}
-            </span>
-          )}
-        </div>
         {cacheError && (
           <p role="status" className="mx-4 mb-2 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:mx-0">
             Device cache unavailable: {cacheError}
           </p>
         )}
 
-        <div className="grid gap-5 md:grid-cols-[210px_minmax(0,1fr)]">
-          <aside className={`${sidebarOpen ? "block" : "hidden"} rounded-xl border border-slate-200 bg-white p-3 md:block md:self-start`}>
-            <FilterGroup
-              title="Status"
-              filters={statusFilters}
-              selected={statusFilter}
-              counts={statusCounts}
-              onSelect={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setSidebarOpen(false);
-              }}
-            />
-            <div className="my-4 border-t border-slate-100" />
-            <FilterGroup
-              title="Platform"
-              filters={platformFilters}
-              selected={platformFilter}
-              counts={platformCounts}
-              onSelect={(value) => {
-                setPlatformFilter(value as PlatformFilter);
-                setSidebarOpen(false);
-              }}
-            />
-            <FilterGroup
-              title="Read status"
-              filters={readFilters}
-              selected={readFilter}
-              counts={readCounts}
-              onSelect={(value) => {
-                setReadFilter(value as ReadFilter);
-                setSidebarOpen(false);
-              }}
+        <div className="grid gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
+          <aside className="hidden self-start md:sticky md:top-2 md:block">
+            <InboxFilterSidebar
+              filters={draftFilters}
+              platformCounts={platformCounts}
+              typeCounts={typeCounts}
+              statusCounts={statusCounts}
+              readCounts={readCounts}
+              onChange={setDraftFilters}
+              onApply={applyFilters}
+              onReset={resetFilters}
             />
           </aside>
 
@@ -894,7 +965,7 @@ export default function InboxPage() {
             {typeFilter === "dm" ? (
               <div className="grid gap-3 md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
                 <section
-                  className={`space-y-2 md:max-h-[min(75vh,800px)] md:overflow-y-auto md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${
+                  className={`space-y-4 md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${
                     activeConversation ? "hidden md:block" : ""
                   }`}
                 >
@@ -936,7 +1007,7 @@ export default function InboxPage() {
                     <div className="rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center">
                       <p className="text-sm font-semibold text-slate-700">No conversations here</p>
                       <p className="mt-1 text-sm text-slate-500">Try another filter or connect a messaging account.</p>
-                      <Link href="/connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
+                      <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                         Manage connections
                       </Link>
                     </div>
@@ -980,7 +1051,7 @@ export default function InboxPage() {
               </div>
             ) : (
               <>
-            <div className="mb-3 grid grid-cols-3 gap-2">
+            <div className="mb-3 grid grid-cols-3 gap-3">
               <Stat label="Today" value={todayCount} />
               <Stat label="Unread" value={unreadCount} />
               <Stat label="Replied" value={repliedCount} />
@@ -1006,45 +1077,12 @@ export default function InboxPage() {
                 Mark all as read ({unreadCount})
               </button>
             )}
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                Date
-                <select
-                  aria-label="Filter by date"
-                  value={dateFilter}
-                  onChange={(event) => setDateFilter(event.target.value as DateFilter)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700"
-                >
-                  {dateFilters.map((filter) => (
-                    <option key={filter.value} value={filter.value}>{filter.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                Sort
-                <select
-                  aria-label="Sort order"
-                  value={sortOrder}
-                  onChange={(event) => setSortOrder(event.target.value as SortOrder)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700"
-                >
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                </select>
-              </label>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--foreground)]">
+                Messages <span className="ml-1 text-xs font-normal text-[var(--muted)]">{filtered.length + filteredConversations.length}</span>
+              </h2>
             </div>
-            <div className="mb-4 hidden items-center justify-between md:flex">
-              <h2 className="text-lg font-semibold text-slate-900">Inbox <span className="ml-1 text-sm font-normal text-slate-500">{filtered.length + filteredConversations.length}</span></h2>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400">
-                  {loading ? "Updating..." : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}
-                </span>
-                <button onClick={() => void loadInbox(true)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600" aria-label="Refresh inbox">
-                  <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-                </button>
-              </div>
-            </div>
-            <div ref={inboxListRef} className="min-h-[320px] max-h-[65dvh] overflow-y-auto overscroll-contain">
+            <div className="min-h-[320px] overflow-visible">
               {loading && allMessages.length === 0 && (
                 <div className="space-y-3" aria-label="Loading inbox">
                   {[1, 2, 3].map((item) => (
@@ -1077,7 +1115,7 @@ export default function InboxPage() {
                       key={row.key}
                       ref={rowVirtualizer.measureElement}
                       data-index={virtualRow.index}
-                      className="pb-2"
+                      className="pb-4"
                       style={virtualStyle}
                     >
                       <h3 className="flex items-center gap-2 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500 first:pt-0">
@@ -1097,7 +1135,7 @@ export default function InboxPage() {
                       key={row.key}
                       ref={rowVirtualizer.measureElement}
                       data-index={virtualRow.index}
-                      className="pb-2"
+                      className="pb-4"
                       style={virtualStyle}
                     >
                       <ConversationRow
@@ -1123,7 +1161,7 @@ export default function InboxPage() {
                   key={row.key}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualRow.index}
-                  className="pb-2"
+                  className="pb-4"
                   style={virtualStyle}
                 >
                 <article
@@ -1415,7 +1453,7 @@ export default function InboxPage() {
                   <MessageCircle className="mx-auto h-8 w-8 text-slate-400" />
                   <p className="mt-3 text-sm font-semibold text-slate-700">No comments here yet</p>
                   <p className="mt-1 text-sm text-slate-500">Try another filter or connect an account with posts.</p>
-                  <Link href="/connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
+                  <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                     Manage connections
                   </Link>
                 </div>
@@ -1441,12 +1479,137 @@ export default function InboxPage() {
           </section>
         </div>
       </div>
+      {sidebarOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="Close filters"
+            onClick={() => setSidebarOpen(false)}
+            className="fixed inset-0 z-50 bg-slate-950/40 md:hidden"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Inbox filters"
+            className="filter-drawer fixed inset-y-0 left-0 z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
+          >
+            <InboxFilterSidebar
+              mobile
+              filters={draftFilters}
+              platformCounts={platformCounts}
+              typeCounts={typeCounts}
+              statusCounts={statusCounts}
+              readCounts={readCounts}
+              onChange={setDraftFilters}
+              onApply={applyFilters}
+              onReset={resetFilters}
+              onClose={() => setSidebarOpen(false)}
+            />
+          </aside>
+        </>
+      )}
       <footer className="mx-auto flex w-full max-w-6xl gap-4 px-4 pb-6 text-xs text-slate-500">
         <Link href="/privacy" className="hover:text-slate-900">Privacy Policy</Link>
         <Link href="/terms" className="hover:text-slate-900">Terms of Service</Link>
         <Link href="/data-deletion" className="hover:text-slate-900">Data Deletion</Link>
       </footer>
     </main>
+  );
+}
+
+function InboxFilterSidebar({
+  filters,
+  platformCounts,
+  typeCounts,
+  statusCounts,
+  readCounts,
+  onChange,
+  onApply,
+  onReset,
+  onClose,
+  mobile = false,
+}: {
+  filters: InboxFilters;
+  platformCounts: Record<PlatformFilter, number>;
+  typeCounts: Record<TypeFilter, number>;
+  statusCounts: Record<StatusFilter, number>;
+  readCounts: Record<ReadFilter, number>;
+  onChange: (filters: InboxFilters) => void;
+  onApply: () => void;
+  onReset: () => void;
+  onClose?: () => void;
+  mobile?: boolean;
+}) {
+  return (
+    <div className="app-card p-3">
+      <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
+        <h2 className="text-sm font-bold text-[var(--foreground)]">Filters</h2>
+        {mobile && (
+          <button type="button" onClick={onClose} aria-label="Close filters" className="rounded-full p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)]">
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <FilterGroup
+        title="Platform"
+        filters={platformFilters}
+        selected={filters.platform}
+        counts={platformCounts}
+        onSelect={(platform) => onChange({ ...filters, platform })}
+      />
+      <FilterGroup
+        title="Type"
+        filters={["dm", "comment"]}
+        selected={filters.type}
+        counts={typeCounts}
+        onSelect={(type) => onChange({ ...filters, type })}
+      />
+      <FilterGroup
+        title="Status"
+        filters={statusFilters}
+        selected={filters.status}
+        counts={statusCounts}
+        onSelect={(status) => onChange({ ...filters, status })}
+      />
+      <FilterGroup
+        title="Read status"
+        filters={readFilters}
+        selected={filters.read}
+        counts={readCounts}
+        onSelect={(read) => onChange({ ...filters, read })}
+      />
+      <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
+        Date
+        <select
+          value={filters.date}
+          onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
+          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
+        >
+          {dateFilters.map((filter) => (
+            <option key={filter.value} value={filter.value}>{filter.label}</option>
+          ))}
+        </select>
+      </label>
+      <label className="mb-4 block text-xs font-semibold text-[var(--muted)]">
+        Sort
+        <select
+          value={filters.sort}
+          onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
+          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
+        >
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </label>
+      <div className="flex gap-2 border-t border-[var(--border)] pt-3">
+        <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
+          Reset
+        </button>
+        <button type="button" onClick={onApply} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+          Apply
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -1474,13 +1637,21 @@ function FilterGroup<T extends string>({
             onClick={() => onSelect(filter)}
             className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium ${selected === filter ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-100"}`}
           >
-            <span className="capitalize">{filter === "all" ? (title === "Type" ? "All types" : "All") : filter === "dm" ? "DMs" : filter === "comment" ? "Comments" : filter}</span>
+            <span>{formatFilterLabel(filter, title)}</span>
             <span className={`rounded-full px-2 py-0.5 text-xs ${selected === filter ? "bg-white/15" : "bg-slate-100 text-slate-500"}`}>{counts[filter]}</span>
           </button>
         ))}
       </div>
     </section>
   );
+}
+
+function formatFilterLabel(filter: string, title: string) {
+  if (filter === "all") return title === "Type" ? "All types" : "All";
+  if (filter === "dm") return "DMs";
+  if (filter === "comment") return "Comments";
+  if (filter === "youtube") return "YouTube";
+  return filter.charAt(0).toLocaleUpperCase() + filter.slice(1);
 }
 
 function Stat({ label, value }: { label: string; value: number }) {

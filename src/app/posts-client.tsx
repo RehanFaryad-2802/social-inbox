@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertCircle, Heart, MessageCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, Filter, Heart, MessageCircle, RefreshCw, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import AppNavigation from "@/components/app-navigation";
 import AuthButtons from "@/components/auth-buttons";
 import PostDetail from "@/components/post-detail";
 import PlatformIcon from "@/components/platform-icon";
@@ -30,6 +29,16 @@ type InboxResponse = {
 };
 
 type PlatformFilter = "all" | PlatformName;
+type PostTypeFilter = "all" | "video" | "image" | "text";
+type DateFilter = "all" | "today" | "7days" | "30days";
+type SortOrder = "newest" | "oldest";
+type PostFilters = {
+  platform: PlatformFilter;
+  type: PostTypeFilter;
+  date: DateFilter;
+  sort: SortOrder;
+  unreadCommentsOnly: boolean;
+};
 
 const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -37,6 +46,19 @@ const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
   { value: "facebook", label: "Facebook" },
   { value: "instagram", label: "Instagram" },
 ];
+const defaultPostFilters: PostFilters = {
+  platform: "all",
+  type: "all",
+  date: "all",
+  sort: "newest",
+  unreadCommentsOnly: false,
+};
+const postDateFilters = [
+  { value: "all", label: "Any time" },
+  { value: "today", label: "Today" },
+  { value: "7days", label: "Last 7 days" },
+  { value: "30days", label: "Last 30 days" },
+] as const;
 
 function postKey(post: Pick<SocialPost, "platform" | "id">) {
   return `${post.platform}:${post.id}`;
@@ -68,7 +90,13 @@ export default function PostsClient({
     () => typeof window === "undefined" || window.localStorage.getItem("social-inbox-cache-enabled") !== "false",
   );
   const serverPostsLoaded = useRef(false);
-  const [filter, setFilter] = useState<PlatformFilter>("all");
+  const [filters, setFilters] = useState<PostFilters>(defaultPostFilters);
+  const [draftFilters, setDraftFilters] = useState<PostFilters>(defaultPostFilters);
+  const [filtersReady, setFiltersReady] = useState(false);
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [unreadPostKeys, setUnreadPostKeys] = useState<Set<string> | null>(null);
+  const [unreadFilterLoading, setUnreadFilterLoading] = useState(false);
+  const [unreadFilterError, setUnreadFilterError] = useState("");
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -82,8 +110,42 @@ export default function PostsClient({
   const [pageCursorByPost, setPageCursorByPost] = useState<Record<string, string>>({});
   const [commentCursorByPost, setCommentCursorByPost] = useState<Record<string, string | null>>({});
   const loadedCommentPosts = useRef(new Set<string>());
-  const postListRef = useRef<HTMLDivElement>(null);
+  const postListRef = useRef<HTMLElement>(null);
   const [gridColumns, setGridColumns] = useState(1);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("social-inbox-post-filters");
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<PostFilters>;
+        const restored: PostFilters = {
+          platform: platformFilters.some((item) => item.value === parsed.platform)
+            ? parsed.platform as PlatformFilter
+            : "all",
+          type: ["all", "video", "image", "text"].includes(parsed.type ?? "")
+            ? parsed.type as PostTypeFilter
+            : "all",
+          date: postDateFilters.some((item) => item.value === parsed.date)
+            ? parsed.date as DateFilter
+            : "all",
+          sort: parsed.sort === "oldest" ? "oldest" : "newest",
+          unreadCommentsOnly: parsed.unreadCommentsOnly === true,
+        };
+        setFilters(restored);
+        setDraftFilters(restored);
+      }
+    } catch (error) {
+      console.error("Could not restore post filters:", error);
+    } finally {
+      setFiltersReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (filtersReady) {
+      window.localStorage.setItem("social-inbox-post-filters", JSON.stringify(filters));
+    }
+  }, [filters, filtersReady]);
 
   const loadPosts = useCallback(async (cursor: string | null = null, force = false) => {
     const firstPage = cursor === null;
@@ -273,10 +335,47 @@ export default function PostsClient({
     return () => window.clearTimeout(timer);
   }, [loadPosts, loading, loadingMore, nextCursor, selectedPost, selectedPostKey]);
 
-  const filteredPosts = useMemo(
-    () => posts.filter((post) => filter === "all" || post.platform === filter),
-    [filter, posts],
-  );
+  const filteredPosts = useMemo(() => {
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const cutoff = filters.date === "today"
+      ? startOfToday.getTime()
+      : filters.date === "7days"
+        ? now - 7 * 24 * 60 * 60 * 1000
+        : filters.date === "30days"
+          ? now - 30 * 24 * 60 * 60 * 1000
+          : null;
+    return posts.filter((post) => {
+      const isText = !post.mediaUrl && !post.thumbnailUrl && !post.carouselItems?.length;
+      const matchesType = filters.type === "all" ||
+        (filters.type === "text" && isText) ||
+        (filters.type === "video" && post.mediaType === "video") ||
+        (filters.type === "image" && !isText && post.mediaType !== "video");
+      return (
+        (filters.platform === "all" || post.platform === filters.platform) &&
+        matchesType &&
+        (!filters.unreadCommentsOnly || Boolean(unreadPostKeys?.has(postKey(post)))) &&
+        (cutoff === null || (Date.parse(post.publishedAt) || 0) >= cutoff)
+      );
+    }).sort((a, b) => {
+      const difference = (Date.parse(a.publishedAt) || 0) - (Date.parse(b.publishedAt) || 0);
+      return filters.sort === "newest" ? -difference : difference;
+    });
+  }, [filters, posts, unreadPostKeys]);
+  const platformCounts = useMemo(() => ({
+    all: posts.length,
+    youtube: posts.filter((post) => post.platform === "youtube").length,
+    facebook: posts.filter((post) => post.platform === "facebook").length,
+    instagram: posts.filter((post) => post.platform === "instagram").length,
+  }), [posts]);
+  const activeFilterCount = [
+    filters.platform !== "all",
+    filters.type !== "all",
+    filters.date !== "all",
+    filters.sort !== "newest",
+    filters.unreadCommentsOnly,
+  ].filter(Boolean).length;
   const postRows = useMemo(() => {
     const rows: SocialPost[][] = [];
     for (let index = 0; index < filteredPosts.length; index += gridColumns) {
@@ -333,10 +432,46 @@ export default function PostsClient({
     return refreshed;
   }
 
+  const loadUnreadCommentPostKeys = useCallback(async () => {
+    setUnreadFilterLoading(true);
+    setUnreadFilterError("");
+    try {
+      const unreadKeys = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const query = new URLSearchParams({ type: "comments" });
+        if (cursor) query.set("cursor", cursor);
+        const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
+        const result = await response.json() as InboxResponse & { error?: string };
+        if (!response.ok) throw new Error(result.error || "Could not load unread comments.");
+        if (result.errors.length > 0) throw new Error(result.errors[0].message);
+        for (const comment of result.messages) {
+          if (comment.postId && !comment.isRead) {
+            unreadKeys.add(`${comment.platform}:${comment.postId}`);
+          }
+        }
+        cursor = result.nextCursor ?? null;
+      } while (cursor);
+      setUnreadPostKeys(unreadKeys);
+    } catch (error) {
+      setUnreadFilterError(error instanceof Error ? error.message : "Could not load unread comments.");
+    } finally {
+      setUnreadFilterLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (filtersReady && filters.unreadCommentsOnly && unreadPostKeys === null) {
+      void loadUnreadCommentPostKeys();
+    }
+  }, [filters.unreadCommentsOnly, filtersReady, loadUnreadCommentPostKeys, unreadPostKeys]);
+
   return (
-    <main className="min-h-screen bg-slate-50 pb-16 sm:pb-0">
-      <AppNavigation email={session?.user?.email} />
-      <div className="mx-auto max-w-6xl px-4 py-6">
+    <main
+      ref={postListRef}
+      className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-x-clip overflow-y-auto overscroll-contain bg-[var(--background)] pb-16 text-[var(--foreground)] sm:pb-0"
+    >
+      <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         {status === "loading" ? (
           <div className="animate-pulse space-y-3" aria-label="Loading posts">
             <div className="h-7 w-40 rounded bg-slate-200" />
@@ -350,33 +485,66 @@ export default function PostsClient({
           </section>
         ) : (
           <>
-            <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-950">Posts</h1>
-                <p className="mt-1 text-sm text-slate-500">Posts and videos from your connected accounts.</p>
+            <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
+              <div className="flex min-w-0 items-baseline gap-2">
+                <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">Posts</h1>
+                {lastUpdated !== null && (
+                  <span className="truncate text-[11px] text-[var(--muted)]">
+                    Last updated {new Date(lastUpdated).toLocaleTimeString()}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void loadPosts(null, true);
-                  if (selectedPost) {
-                    loadedCommentPosts.current.delete(postKey(selectedPost));
-                    void loadComments(selectedPost, null, true);
-                  }
-                }}
-                aria-label="Refresh posts"
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
-              >
-                <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
-              {lastUpdated !== null && (
-                <span className="text-xs text-slate-500">
-                  Last updated {new Date(lastUpdated).toLocaleTimeString()}
-                </span>
-              )}
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftFilters(filters);
+                    setFilterDrawerOpen(true);
+                  }}
+                  aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
+                  aria-expanded={filterDrawerOpen}
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+                >
+                  <Filter className="h-4 w-4" aria-hidden="true" />
+                  {activeFilterCount > 0 && (
+                    <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadPosts(null, true);
+                    if (selectedPost) {
+                      loadedCommentPosts.current.delete(postKey(selectedPost));
+                      void loadComments(selectedPost, null, true);
+                    }
+                  }}
+                  aria-label="Refresh posts"
+                  title="Refresh posts"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+                </button>
+              </div>
             </div>
+            <p className="mb-3 text-xs text-[var(--muted)]">Posts and videos from your connected accounts.</p>
 
+            <div className="grid gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
+              <aside className="hidden self-start md:sticky md:top-2 md:block">
+                <PostsFilterSidebar
+                  filters={draftFilters}
+                  counts={platformCounts}
+                  onChange={setDraftFilters}
+                  onApply={() => setFilters(draftFilters)}
+                  onReset={() => {
+                    setFilters(defaultPostFilters);
+                    setDraftFilters(defaultPostFilters);
+                  }}
+                />
+              </aside>
+              <section className="min-w-0">
             {cacheError && (
               <p role="status" className="mb-3 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 Cache notice: {cacheError}
@@ -402,24 +570,14 @@ export default function PostsClient({
                 {commentStateError}
               </p>
             )}
-
-            <div className="mb-5 flex flex-wrap gap-2" aria-label="Filter posts by platform">
-              {platformFilters.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => setFilter(item.value)}
-                  aria-pressed={filter === item.value}
-                  className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${
-                    filter === item.value
-                      ? "border-slate-950 bg-slate-950 text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            {unreadFilterError && filters.unreadCommentsOnly && (
+              <p role="alert" className="mb-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                Unread comments filter: {unreadFilterError}
+              </p>
+            )}
+            {unreadFilterLoading && filters.unreadCommentsOnly && (
+              <p role="status" className="mb-2 text-xs text-[var(--muted)]">Loading unread comment counts...</p>
+            )}
 
             {errors.map((error, index) => (
               <div key={`${error.platform}-${index}`} role="alert" className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -454,17 +612,17 @@ export default function PostsClient({
                     : "We could not find posts on the connected accounts."}
                 </p>
                 {connected.length === 0 && (
-                  <a href="/connections" className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">
+                  <a href="/profile#profile-connections" className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">
                     Manage connections
                   </a>
                 )}
               </section>
             ) : filteredPosts.length === 0 ? (
               <section className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center text-sm text-slate-500">
-                No {filter} posts in the loaded pages.
+                No posts match these filters in the loaded pages.
               </section>
             ) : (
-              <div ref={postListRef} className="min-h-[360px] max-h-[70dvh] overflow-y-auto overscroll-contain">
+              <div className="min-h-[360px] overflow-visible">
                 <div style={{ height: postVirtualizer.getTotalSize(), width: "100%", position: "relative" }}>
                 {postVirtualizer.getVirtualItems().map((virtualRow) => (
                   <div
@@ -581,6 +739,41 @@ export default function PostsClient({
               </div>
             )}
             {loadingComments && <p className="sr-only">Loading comments for posts...</p>}
+              </section>
+            </div>
+            {filterDrawerOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close filters"
+                  onClick={() => setFilterDrawerOpen(false)}
+                  className="fixed inset-0 z-50 bg-slate-950/40 md:hidden"
+                />
+                <aside
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Post filters"
+                  className="filter-drawer fixed inset-y-0 left-0 z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
+                >
+                  <PostsFilterSidebar
+                    mobile
+                    filters={draftFilters}
+                    counts={platformCounts}
+                    onChange={setDraftFilters}
+                    onClose={() => setFilterDrawerOpen(false)}
+                    onApply={() => {
+                      setFilters(draftFilters);
+                      setFilterDrawerOpen(false);
+                    }}
+                    onReset={() => {
+                      setFilters(defaultPostFilters);
+                      setDraftFilters(defaultPostFilters);
+                      setFilterDrawerOpen(false);
+                    }}
+                  />
+                </aside>
+              </>
+            )}
           </>
         )}
       </div>
@@ -611,5 +804,134 @@ export default function PostsClient({
         />
       )}
     </main>
+  );
+}
+
+function PostsFilterSidebar({
+  filters,
+  counts,
+  onChange,
+  onApply,
+  onReset,
+  onClose,
+  mobile = false,
+}: {
+  filters: PostFilters;
+  counts: Record<PlatformFilter, number>;
+  onChange: (filters: PostFilters) => void;
+  onApply: () => void;
+  onReset: () => void;
+  onClose?: () => void;
+  mobile?: boolean;
+}) {
+  const platformLabels = new Map(platformFilters.map((item) => [item.value, item.label]));
+
+  return (
+    <div className="app-card p-3">
+      <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
+        <h2 className="text-sm font-bold text-[var(--foreground)]">Filters</h2>
+        {mobile && (
+          <button type="button" onClick={onClose} aria-label="Close filters" className="rounded-full p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)]">
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <FilterChoices
+        title="Platform"
+        selected={filters.platform}
+        options={platformFilters.map((item) => ({
+          value: item.value,
+          label: platformLabels.get(item.value) ?? item.label,
+          count: counts[item.value],
+        }))}
+        onChange={(platform) => onChange({ ...filters, platform })}
+      />
+      <FilterChoices
+        title="Type"
+        selected={filters.type}
+        options={[
+          { value: "all", label: "All types" },
+          { value: "video", label: "Video" },
+          { value: "image", label: "Image" },
+          { value: "text", label: "Text" },
+        ]}
+        onChange={(type) => onChange({ ...filters, type })}
+      />
+      <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
+        Date
+        <select
+          value={filters.date}
+          onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
+          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
+        >
+          {postDateFilters.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+      </label>
+      <label className="mb-4 block text-xs font-semibold text-[var(--muted)]">
+        Sort
+        <select
+          value={filters.sort}
+          onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
+          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
+        >
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </label>
+      <label className="mb-4 flex items-start gap-2 text-sm text-[var(--foreground)]">
+        <input
+          type="checkbox"
+          checked={filters.unreadCommentsOnly}
+          onChange={(event) => onChange({ ...filters, unreadCommentsOnly: event.target.checked })}
+          className="mt-0.5 accent-emerald-700"
+        />
+        <span>Unread comments only</span>
+      </label>
+      <div className="flex gap-2 border-t border-[var(--border)] pt-3">
+        <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
+          Reset
+        </button>
+        <button type="button" onClick={onApply} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+          Apply
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FilterChoices<T extends string>({
+  title,
+  selected,
+  options,
+  onChange,
+}: {
+  title: string;
+  selected: T;
+  options: Array<{ value: T; label: string; count?: number }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset className="mb-3">
+      <legend className="mb-1 text-xs font-semibold text-[var(--muted)]">{title}</legend>
+      <div className="space-y-0.5">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onChange(option.value)}
+            aria-pressed={selected === option.value}
+            className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm ${selected === option.value ? "bg-emerald-700 font-semibold text-white" : "text-[var(--foreground)] hover:bg-[var(--surface-muted)]"}`}
+          >
+            <span className="truncate">{option.label}</span>
+            {option.count !== undefined && (
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${selected === option.value ? "bg-white/15" : "bg-[var(--surface-muted)] text-[var(--muted)]"}`}>
+                {option.count}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
