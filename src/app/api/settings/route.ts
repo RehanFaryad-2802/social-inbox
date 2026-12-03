@@ -10,7 +10,11 @@ import {
 } from "@/lib/app-settings";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
-function toDatabaseRow(userId: string, settings: AppSettings) {
+function toDatabaseRow(
+  userId: string,
+  settings: AppSettings,
+  filterDefaultsAvailable: boolean,
+) {
   return {
     user_id: userId,
     cache_enabled: settings.cacheEnabled,
@@ -19,6 +23,7 @@ function toDatabaseRow(userId: string, settings: AppSettings) {
     items_per_page: settings.itemsPerPage,
     theme: settings.theme,
     avatar_style: settings.avatarStyle,
+    ...(filterDefaultsAvailable ? { filter_defaults: settings.filterDefaults } : {}),
     updated_at: new Date().toISOString(),
   };
 }
@@ -31,11 +36,32 @@ async function loadSettings(userId: string) {
     .maybeSingle();
   if (error) {
     if (isCacheSchemaMissing(error)) {
-      return { settings: defaultAppSettings, storageAvailable: false };
+      return {
+        settings: defaultAppSettings,
+        storageAvailable: false,
+        filterDefaultsAvailable: false,
+      };
     }
     throw new Error(`Could not load settings. (${error.message})`);
   }
-  return { settings: appSettingsFromRow(data), storageAvailable: true };
+  let filterDefaultsAvailable = Boolean(
+    data && Object.prototype.hasOwnProperty.call(data, "filter_defaults"),
+  );
+  if (!data) {
+    const { error: filterDefaultsError } = await getSupabaseAdmin()
+      .from("social_inbox_settings")
+      .select("filter_defaults")
+      .limit(1);
+    if (filterDefaultsError && !isCacheSchemaMissing(filterDefaultsError)) {
+      throw new Error(`Could not check saved-filter storage. (${filterDefaultsError.message})`);
+    }
+    filterDefaultsAvailable = !filterDefaultsError;
+  }
+  return {
+    settings: appSettingsFromRow(data),
+    storageAvailable: true,
+    filterDefaultsAvailable,
+  };
 }
 
 export async function GET() {
@@ -53,6 +79,7 @@ export async function GET() {
           settings: stored.settings,
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
+          filterDefaultsAvailable: false,
           warning: "Settings and server caching are unavailable until the Supabase cache/settings migration is applied.",
         },
         { headers: { "Cache-Control": "no-store" } },
@@ -68,6 +95,7 @@ export async function GET() {
           settings: stored.settings,
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
+          filterDefaultsAvailable: stored.filterDefaultsAvailable,
           warning: "Cache storage is unavailable until the Supabase cache/settings migration is applied.",
         },
         { headers: { "Cache-Control": "no-store" } },
@@ -79,7 +107,12 @@ export async function GET() {
       bytes: Number(Array.isArray(cacheRows) ? cacheRows[0]?.byte_count ?? 0 : 0),
     };
     return NextResponse.json(
-      { settings: stored.settings, cacheStats, storageAvailable: true },
+      {
+        settings: stored.settings,
+        cacheStats,
+        storageAvailable: true,
+        filterDefaultsAvailable: stored.filterDefaultsAvailable,
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -117,9 +150,20 @@ export async function PATCH(request: Request) {
     if (!settings) {
       return NextResponse.json({ error: "Choose valid settings values." }, { status: 400 });
     }
+    if (
+      patch &&
+      typeof patch === "object" &&
+      "filterDefaults" in patch &&
+      !stored.filterDefaultsAvailable
+    ) {
+      return NextResponse.json(
+        { error: "Apply the saved-filter migration before syncing filter defaults to your account." },
+        { status: 503 },
+      );
+    }
     const { error } = await supabase
       .from("social_inbox_settings")
-      .upsert(toDatabaseRow(userId, settings), { onConflict: "user_id" });
+      .upsert(toDatabaseRow(userId, settings, stored.filterDefaultsAvailable), { onConflict: "user_id" });
     if (error) throw new Error(`Could not save settings. (${error.message})`);
 
     if (previousSettings.cacheEnabled && !settings.cacheEnabled) {
@@ -142,7 +186,7 @@ export async function PATCH(request: Request) {
     }
 
     return NextResponse.json(
-      { settings },
+      { settings, filterDefaultsAvailable: stored.filterDefaultsAvailable },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

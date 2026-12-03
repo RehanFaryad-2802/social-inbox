@@ -11,7 +11,6 @@ import {
   ExternalLink,
   Filter,
   MessageCircle,
-  MoreHorizontal,
   Copy,
   Heart,
   EyeOff,
@@ -27,8 +26,11 @@ import AuthButtons from "@/components/auth-buttons";
 import Avatar from "@/components/avatar";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
 import ConversationRow from "@/components/conversation-row";
+import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
+import { defaultFilterDefaults, type SavedInboxFilters } from "@/lib/app-settings";
+import { useFilterDefaults } from "@/lib/use-filter-defaults";
 
 type InboxResponse = {
   messages: InboxMessage[];
@@ -53,14 +55,7 @@ type StatusFilter = "inbox" | "starred" | "done";
 type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
-type InboxFilters = {
-  platform: PlatformFilter;
-  type: TypeFilter;
-  read: ReadFilter;
-  status: StatusFilter;
-  date: DateFilter;
-  sort: SortOrder;
-};
+type InboxFilters = SavedInboxFilters;
 type InboxRow =
   | { kind: "heading"; key: string; label: string; count: number }
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
@@ -75,14 +70,7 @@ const dateFilters: Array<{ value: DateFilter; label: string }> = [
   { value: "7days", label: "7 days" },
   { value: "30days", label: "30 days" },
 ];
-const defaultInboxFilters: InboxFilters = {
-  platform: "all",
-  type: "dm",
-  read: "all",
-  status: "inbox",
-  date: "all",
-  sort: "newest",
-};
+const defaultInboxFilters = defaultFilterDefaults.inbox;
 
 function messageTime(message: InboxMessage) {
   return Date.parse(message.time) || 0;
@@ -133,6 +121,8 @@ function conversationSearchMatches(conversation: DmConversation, query: string) 
 
 export default function InboxPage() {
   const { data: session, status } = useSession();
+  const userId = session?.user?.id;
+  const filterDefaults = useFilterDefaults(userId, "inbox");
   const [data, setData] = useState<InboxResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -158,7 +148,6 @@ export default function InboxPage() {
     () => typeof window === "undefined" || window.localStorage.getItem("social-inbox-cache-enabled") !== "false",
   );
   const [cacheError, setCacheError] = useState("");
-  const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const [selectedMessageKey, setSelectedMessageKey] = useState("");
   const [selectedConversationKey, setSelectedConversationKey] = useState<string | null>(null);
   const [conversationCursors, setConversationCursors] = useState<Record<string, string | null>>({});
@@ -193,6 +182,23 @@ export default function InboxPage() {
       setFiltersReady(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (!filtersReady || !filterDefaults.ready || !filterDefaults.hasSavedDefault) return;
+    const saved = filterDefaults.defaultFilters;
+    setPlatformFilter(saved.platform);
+    setTypeFilter(saved.type);
+    setReadFilter(saved.read);
+    setStatusFilter(saved.status);
+    setDateFilter(saved.date);
+    setSortOrder(saved.sort);
+    setDraftFilters(saved);
+  }, [
+    filterDefaults.defaultFilters,
+    filterDefaults.hasSavedDefault,
+    filterDefaults.ready,
+    filtersReady,
+  ]);
 
   useEffect(() => {
     if (!filtersReady) return;
@@ -335,10 +341,6 @@ export default function InboxPage() {
     action: StateAction,
   ) {
     await updateMessagesState(conversation.messages, action);
-  }
-
-  async function markAllAsRead() {
-    await markMessagesAsRead(allMessages);
   }
 
   const loadInbox = useCallback(async (force = false, cursor: string | null = null) => {
@@ -590,7 +592,6 @@ export default function InboxPage() {
       } else {
         setReplyStatus((current) => ({ ...current, [key]: "Comment liked." }));
       }
-      setOpenActions((current) => ({ ...current, [key]: false }));
     } catch (error) {
       setStateActionError(error instanceof Error ? error.message : `Could not ${action} this comment.`);
     }
@@ -787,6 +788,20 @@ export default function InboxPage() {
     setSidebarOpen(false);
   }
 
+  function resetToDefault() {
+    const saved = filterDefaults.defaultFilters;
+    setDraftFilters(saved);
+    setPlatformFilter(saved.platform);
+    setTypeFilter(saved.type);
+    setReadFilter(saved.read);
+    setStatusFilter(saved.status);
+    setDateFilter(saved.date);
+    setSortOrder(saved.sort);
+    setSelectedConversationKey(null);
+    setSelectedMessageKey("");
+    setSidebarOpen(false);
+  }
+
   useEffect(() => {
     document.title = unreadCount > 0 ? `(${unreadCount}) social-inbox` : "social-inbox";
   }, [unreadCount]);
@@ -867,14 +882,16 @@ export default function InboxPage() {
       <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2">
-            <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">Inbox</h1>
+            <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">
+              Inbox{unreadCount > 0 && <span className="ml-1.5 text-sm font-semibold text-[var(--muted)]">({unreadCount})</span>}
+            </h1>
             {lastUpdated && (
               <span className="truncate text-[11px] text-[var(--muted)]">
                 Last updated {new Date(lastUpdated).toLocaleTimeString()}
               </span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 overflow-visible">
             <button
               type="button"
               onClick={() => {
@@ -890,11 +907,11 @@ export default function InboxPage() {
               }}
               aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
               aria-expanded={sidebarOpen}
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+              className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-visible rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
             >
               <Filter className="h-4 w-4" aria-hidden="true" />
               {activeFilterCount > 0 && (
-                <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white">
+                <span className="absolute right-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
                   {activeFilterCount}
                 </span>
               )}
@@ -902,7 +919,7 @@ export default function InboxPage() {
             <button
               type="button"
               onClick={() => void loadInbox(true)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
               aria-label="Refresh inbox"
               title="Refresh inbox"
             >
@@ -958,6 +975,11 @@ export default function InboxPage() {
               onChange={setDraftFilters}
               onApply={applyFilters}
               onReset={resetFilters}
+              onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
+              onResetToDefault={resetToDefault}
+              defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
+              savingDefault={filterDefaults.saving}
+              defaultError={filterDefaults.error}
             />
           </aside>
 
@@ -1068,15 +1090,6 @@ export default function InboxPage() {
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
               />
             </label>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void markAllAsRead()}
-                className="mb-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Mark all as read ({unreadCount})
-              </button>
-            )}
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--foreground)]">
                 Messages <span className="ml-1 text-xs font-normal text-[var(--muted)]">{filtered.length + filteredConversations.length}</span>
@@ -1171,144 +1184,203 @@ export default function InboxPage() {
                     else messageElements.current.delete(key);
                   }}
                   onClick={() => void markAsRead(message)}
-                  className={`rounded-xl border bg-white p-2.5 shadow-sm ${selectedMessageKey === `${message.platform}-${message.id}` ? "ring-2 ring-blue-400" : ""} ${unread ? "border-slate-300" : "border-slate-200"}`}
+                  className={`${message.type === "comment" ? "border-b border-[var(--border)] px-2 py-1" : "rounded-xl border bg-[var(--surface)] p-2.5 shadow-sm"} ${selectedMessageKey === `${message.platform}-${message.id}` ? "ring-2 ring-blue-400" : ""}`}
                 >
-                  <div className="flex gap-2.5">
-                    {unread && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
-                    <Avatar name={message.senderName} src={message.senderPhoto} />
+                  <div className="flex min-w-0 gap-2">
+                    {unread && <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
+                    <Avatar
+                      name={message.senderName}
+                      src={message.senderPhoto}
+                      className={message.type === "comment" ? "h-8 w-8 shrink-0 text-[10px]" : undefined}
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                            <p className="truncate font-semibold text-slate-900">{message.senderName}</p>
-                            <PlatformIcon platform={message.platform} />
-                          <span className="flex items-center gap-1 text-[11px] text-slate-500 capitalize">
-                            {message.type === "dm" ? <Send className="h-3 w-3" /> : <MessageCircle className="h-3 w-3" />}
-                            {message.type}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <time className="text-[11px] text-slate-400">{message.time ? new Date(message.time).toLocaleString() : ""}</time>
-                          <button
-                            type="button"
-                            aria-label={message.isStarred ? "Remove star" : "Star"}
-                            title={message.isStarred ? "Remove star" : "Star"}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void updateMessageState(message, message.isStarred ? "unstar" : "star");
-                            }}
-                            className={`rounded p-1 ${message.isStarred ? "text-amber-500" : "text-slate-400 hover:text-amber-500"}`}
-                          >
-                            <Star className="h-4 w-4" fill={message.isStarred ? "currentColor" : "none"} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={message.isDone ? "Move to inbox" : "Mark done"}
-                            title={message.isDone ? "Move to inbox" : "Mark done"}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void updateMessageState(message, message.isDone ? "undone" : "done");
-                            }}
-                            className="rounded p-1 text-slate-400 hover:text-slate-700"
-                          >
-                            <Archive className="h-4 w-4" />
-                          </button>
-                          {message.type === "comment" && <div className="relative">
-                            <button
-                              type="button"
-                              aria-label="More comment actions"
-                              aria-expanded={Boolean(openActions[`${message.platform}-${message.id}`])}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                const key = `${message.platform}-${message.id}`;
-                                setOpenActions((current) => ({ ...current, [key]: !current[key] }));
-                              }}
-                              className="rounded p-1 text-slate-400 hover:text-slate-700"
+                      {message.type === "comment" ? (
+                        <>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--foreground)]">{message.senderName}</p>
+                            <PlatformIcon platform={message.platform} className="h-3.5 w-3.5 shrink-0" />
+                            <span title="Comment" aria-label="Comment" className="inline-flex shrink-0 text-[var(--muted)]">
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </span>
+                            <time className="shrink-0 text-[10px] text-[var(--muted)]">
+                              {message.time
+                                ? new Date(message.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                                : ""}
+                            </time>
+                            <DropdownMenu
+                              label="More comment actions"
+                              closeKey={`${platformFilter}:${typeFilter}:${readFilter}:${statusFilter}:${dateFilter}:${sortOrder}`}
+                              triggerClassName="h-7 w-7"
                             >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </button>
-                            {openActions[`${message.platform}-${message.id}`] && (
-                              <div
-                                role="menu"
-                                onClick={(event) => event.stopPropagation()}
-                                className="absolute right-0 z-10 mt-1 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => void updateMessageState(message, message.isStarred ? "unstar" : "star")}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
                               >
+                                <Star className="h-3.5 w-3.5" fill={message.isStarred ? "currentColor" : "none"} />
+                                {message.isStarred ? "Remove star" : "Star comment"}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => void updateMessageState(message, message.isDone ? "undone" : "done")}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                {message.isDone ? "Move to inbox" : "Mark done"}
+                              </button>
+                              {message.link && (
                                 <a
                                   role="menuitem"
                                   href={message.link}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-100"
+                                  className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" /> Open original post
                                 </a>
+                              )}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(message.text);
+                                    setReplyStatus((current) => ({ ...current, [`${message.platform}-${message.id}`]: "Text copied." }));
+                                  } catch {
+                                    setStateActionError("Could not copy text. Check browser clipboard permissions.");
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                              >
+                                <Copy className="h-3.5 w-3.5" /> Copy text
+                              </button>
+                              {message.platform === "facebook" && (
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={async () => {
-                                    try {
-                                      await navigator.clipboard.writeText(message.text);
-                                      setReplyStatus((current) => ({ ...current, [`${message.platform}-${message.id}`]: "Text copied." }));
-                                    } catch {
-                                      setStateActionError("Could not copy text. Check browser clipboard permissions.");
-                                    }
-                                    setOpenActions((current) => ({ ...current, [`${message.platform}-${message.id}`]: false }));
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-100"
+                                  onClick={() => void performMessageAction(message, "like")}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
                                 >
-                                  <Copy className="h-3.5 w-3.5" /> Copy text
+                                  <Heart className="h-3.5 w-3.5" /> Like comment
                                 </button>
-                                {message.platform === "facebook" && (
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => void performMessageAction(message, "like")}
-                                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-100"
-                                  >
-                                    <Heart className="h-3.5 w-3.5" /> Like comment
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => void performMessageAction(message, "hide")}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-100"
-                                >
-                                  <EyeOff className="h-3.5 w-3.5" /> Hide comment
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => void performMessageAction(message, "delete")}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-rose-700 hover:bg-rose-50"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" /> Delete comment
-                                </button>
-                              </div>
+                              )}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => void performMessageAction(message, "hide")}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                              >
+                                <EyeOff className="h-3.5 w-3.5" /> Hide comment
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => void performMessageAction(message, "delete")}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Delete comment
+                              </button>
+                            </DropdownMenu>
+                          </div>
+                          <p className={`whitespace-pre-wrap break-words text-[13px] leading-4 text-[var(--foreground)] ${expandedText[`${message.platform}-${message.id}`] ? "" : "line-clamp-2"}`}>
+                            {message.text}
+                          </p>
+                          <div className="flex min-h-5 items-center gap-3 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const key = `${message.platform}-${message.id}`;
+                                setReplyOpen((current) => ({ ...current, [key]: !current[key] }));
+                              }}
+                              className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                            >
+                              {replyOpen[`${message.platform}-${message.id}`] ? "Close reply" : "Reply"}
+                            </button>
+                            {message.postId && (
+                              <Link
+                                href={`/?post=${encodeURIComponent(message.postId)}&platform=${encodeURIComponent(message.platform)}`}
+                                onClick={(event) => event.stopPropagation()}
+                                className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                              >
+                                Open post
+                              </Link>
                             )}
-                          </div>}
-                        </div>
-                      </div>
-                      <p className={`mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 ${expandedText[`${message.platform}-${message.id}`] ? "" : "line-clamp-2"}`}>{message.text}</p>
-                      {message.postId && (
-                        <Link
-                          href={`/?post=${encodeURIComponent(message.postId)}`}
-                          onClick={(event) => event.stopPropagation()}
-                          className="mt-1 inline-flex text-xs font-semibold text-blue-700 hover:underline"
-                        >
-                          Open post
-                        </Link>
-                      )}
-                      {message.text.length > 120 && (
-                        <button
-                          type="button"
-                          className="mt-0.5 text-xs font-semibold text-slate-500 hover:text-slate-900"
-                          onClick={() => {
-                            const key = `${message.platform}-${message.id}`;
-                            setExpandedText((current) => ({ ...current, [key]: !current[key] }));
-                          }}
-                        >
-                          {expandedText[`${message.platform}-${message.id}`] ? "less" : "more"}
-                        </button>
+                            {message.text.length > 120 && (
+                              <button
+                                type="button"
+                                className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                                onClick={() => {
+                                  const key = `${message.platform}-${message.id}`;
+                                  setExpandedText((current) => ({ ...current, [key]: !current[key] }));
+                                }}
+                              >
+                                {expandedText[`${message.platform}-${message.id}`] ? "less" : "more"}
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <p className="truncate font-semibold text-[var(--foreground)]">{message.senderName}</p>
+                              <PlatformIcon platform={message.platform} />
+                              <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted)]">
+                                <Send className="h-3 w-3" /> DM
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <time className="text-[11px] text-[var(--muted)]">{message.time ? new Date(message.time).toLocaleString() : ""}</time>
+                              <button
+                                type="button"
+                                aria-label={message.isStarred ? "Remove star" : "Star"}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void updateMessageState(message, message.isStarred ? "unstar" : "star");
+                                }}
+                                className={`rounded p-1 ${message.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:text-amber-500"}`}
+                              >
+                                <Star className="h-4 w-4" fill={message.isStarred ? "currentColor" : "none"} />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={message.isDone ? "Move to inbox" : "Mark done"}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void updateMessageState(message, message.isDone ? "undone" : "done");
+                                }}
+                                className="rounded p-1 text-[var(--muted)] hover:text-[var(--foreground)]"
+                              >
+                                <Archive className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                          <p className={`mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-[var(--foreground)] ${expandedText[`${message.platform}-${message.id}`] ? "" : "line-clamp-2"}`}>{message.text}</p>
+                          {message.text.length > 120 && (
+                            <button
+                              type="button"
+                              className="mt-0.5 text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                              onClick={() => {
+                                const key = `${message.platform}-${message.id}`;
+                                setExpandedText((current) => ({ ...current, [key]: !current[key] }));
+                              }}
+                            >
+                              {expandedText[`${message.platform}-${message.id}`] ? "less" : "more"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const key = `${message.platform}-${message.id}`;
+                              setReplyOpen((current) => ({ ...current, [key]: !current[key] }));
+                            }}
+                            className="mt-1 block text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                          >
+                            {replyOpen[`${message.platform}-${message.id}`] ? "Close reply" : "Reply"}
+                          </button>
+                        </>
                       )}
                       {(message.replies?.length ?? 0) > 0 && (
                         <div className="mt-1">
@@ -1343,18 +1415,6 @@ export default function InboxPage() {
                           )}
                         </div>
                       )}
-                      <div className="mt-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const key = `${message.platform}-${message.id}`;
-                            setReplyOpen((current) => ({ ...current, [key]: !current[key] }));
-                          }}
-                          className="text-xs font-semibold text-slate-600 hover:text-slate-950"
-                        >
-                          {replyOpen[`${message.platform}-${message.id}`] ? "Close reply" : "Reply"}
-                        </button>
-                      </div>
                       {replyOpen[`${message.platform}-${message.id}`] && (
                         <div className="mt-2 space-y-2">
                           {savedReplies.length > 0 && (
@@ -1503,6 +1563,11 @@ export default function InboxPage() {
               onChange={setDraftFilters}
               onApply={applyFilters}
               onReset={resetFilters}
+              onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
+              onResetToDefault={resetToDefault}
+              defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
+              savingDefault={filterDefaults.saving}
+              defaultError={filterDefaults.error}
               onClose={() => setSidebarOpen(false)}
             />
           </aside>
@@ -1526,6 +1591,11 @@ function InboxFilterSidebar({
   onChange,
   onApply,
   onReset,
+  onSaveAsDefault,
+  onResetToDefault,
+  defaultLabel,
+  savingDefault,
+  defaultError,
   onClose,
   mobile = false,
 }: {
@@ -1537,6 +1607,11 @@ function InboxFilterSidebar({
   onChange: (filters: InboxFilters) => void;
   onApply: () => void;
   onReset: () => void;
+  onSaveAsDefault: () => void;
+  onResetToDefault: () => void;
+  defaultLabel: string;
+  savingDefault: boolean;
+  defaultError: string;
   onClose?: () => void;
   mobile?: boolean;
 }) {
@@ -1578,6 +1653,27 @@ function InboxFilterSidebar({
         counts={readCounts}
         onSelect={(read) => onChange({ ...filters, read })}
       />
+      <div className="mb-3 rounded-lg border border-[var(--border)] p-2.5">
+        <p className="mb-2 text-[11px] font-semibold text-[var(--muted)]">{defaultLabel}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={savingDefault}
+            onClick={onSaveAsDefault}
+            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold disabled:opacity-50"
+          >
+            {savingDefault ? "Saving..." : "Save as default"}
+          </button>
+          <button
+            type="button"
+            onClick={onResetToDefault}
+            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold"
+          >
+            Reset to default
+          </button>
+        </div>
+        {defaultError && <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>}
+      </div>
       <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
         Date
         <select

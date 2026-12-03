@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
+  Copy,
   Database,
   LoaderCircle,
-  LogOut,
   MessageCircle,
   MessagesSquare,
   Plus,
@@ -19,6 +19,7 @@ import {
 import Avatar from "@/components/avatar";
 import AuthButtons from "@/components/auth-buttons";
 import PlatformIcon from "@/components/platform-icon";
+import SectionPageHeader from "@/components/section-page-header";
 import { clearClientCache } from "@/lib/client-cache";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
@@ -63,6 +64,7 @@ export default function ProfilePage() {
   const [loadingConnections, setLoadingConnections] = useState(true);
   const [busy, setBusy] = useState<PlatformName | null>(null);
   const [error, setError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
 
   const loadConnections = useCallback(async () => {
     setLoadingConnections(true);
@@ -156,14 +158,20 @@ export default function ProfilePage() {
   }
 
   if (status === "loading") {
-    return <main className="grid min-h-[70vh] place-items-center text-sm text-[var(--muted)]">Loading profile...</main>;
+    return (
+      <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+        <SectionPageHeader title="Profile" />
+        <div className="grid min-h-[60vh] place-items-center text-sm text-[var(--muted)]">Loading profile...</div>
+      </main>
+    );
   }
 
   if (!session) {
     return (
-      <main className="px-4 py-10">
-        <section className="app-card mx-auto w-full max-w-md p-6">
-          <h1 className="text-xl font-bold">Sign in to Social Inbox</h1>
+      <main className="min-h-screen bg-[var(--background)] px-4 pb-10 text-[var(--foreground)]">
+        <SectionPageHeader title="Profile" />
+        <section className="app-card mx-auto mt-8 w-full max-w-md p-6">
+          <h2 className="text-xl font-bold">Sign in to Social Inbox</h2>
           <p className="mt-2 text-sm text-[var(--muted)]">Sign in to view your account profile and connected platforms.</p>
           <div className="mt-5"><AuthButtons /></div>
         </section>
@@ -182,15 +190,48 @@ export default function ProfilePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-[var(--background)] px-3 py-4 text-[var(--foreground)] sm:px-5 sm:py-6">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <header className="flex min-w-0 items-center gap-4">
-          <Avatar name={name} src={image} className="h-16 w-16 text-xl" />
-          <div className="min-w-0">
-            <h1 className="break-words text-xl font-bold sm:text-2xl">{name}</h1>
-            <p className="break-all text-sm text-[var(--muted)]">{session.user?.email || "No email available"}</p>
+    <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      <SectionPageHeader title="Profile" />
+      <div className="mx-auto max-w-5xl space-y-5 px-3 pb-8 sm:px-5">
+        <section className="app-card flex min-w-0 items-start gap-4 p-4 sm:p-5">
+          <Avatar name={name} src={image} className="h-16 w-16 shrink-0 text-xl" />
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-lg font-bold sm:text-xl">{name}</h2>
+            <div className="mt-1 flex min-w-0 items-center gap-2">
+              <p className="min-w-0 flex-1 break-all text-sm text-[var(--muted)]">
+                {session.user?.email || "No email available"}
+              </p>
+              {session.user?.email && (
+                <button
+                  type="button"
+                  aria-label="Copy email"
+                  title="Copy email"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(session.user?.email ?? "");
+                      setCopyStatus("Email copied.");
+                    } catch {
+                      setCopyStatus("Could not copy email. Check browser clipboard permissions.");
+                    }
+                  }}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {copyStatus && <p role="status" className="mt-1 text-xs text-[var(--muted)]">{copyStatus}</p>}
+            <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Connected platforms">
+              {platforms.filter((platform) => connections.some((connection) => connection.platform === platform && connection.connected)).length > 0
+                ? platforms.filter((platform) => connections.some((connection) => connection.platform === platform && connection.connected)).map((platform) => (
+                    <span key={platform} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] px-2.5 py-1 text-xs font-medium capitalize">
+                      <PlatformIcon platform={platform} className="h-3.5 w-3.5" /> {platform}
+                    </span>
+                  ))
+                : <span className="text-xs text-[var(--muted)]">No connected platforms</span>}
+            </div>
           </div>
-        </header>
+        </section>
 
         {error && (
           <p role="alert" className="break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
@@ -199,22 +240,29 @@ export default function ProfilePage() {
         )}
 
         <section aria-labelledby="profile-stats">
-          <h2 id="profile-stats" className="mb-3 text-lg font-bold">Overview</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {statCards.map(({ label, value, icon: Icon }) => (
-              <article key={label} className="app-card min-w-0 p-4">
+          <h2 id="profile-stats" className="mb-3 text-base font-bold">Overview</h2>
+          <div className="grid grid-cols-2 gap-3">
+            {statCards.slice(0, 4).map(({ label, value, icon: Icon }) => (
+              <article key={label} className="app-card min-w-0 p-3 sm:p-4">
                 <Icon className="h-5 w-5 text-emerald-700" aria-hidden="true" />
-                <p className="mt-3 text-xs font-medium text-[var(--muted)]">{label}</p>
-                <p className="mt-1 text-2xl font-bold tabular-nums">{value ?? "—"}</p>
+                <p className="mt-2 text-xs font-medium text-[var(--muted)]">{label}</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums">{value ?? "—"}</p>
               </article>
             ))}
           </div>
+          <article className="app-card mt-3 flex items-center justify-between gap-3 p-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <RefreshCw className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+              <span className="text-sm font-semibold">Replied today</span>
+            </div>
+            <span className="text-lg font-bold tabular-nums">{stats?.repliedToday ?? "—"}</span>
+          </article>
         </section>
 
-        <section id="profile-connections" aria-labelledby="profile-connections">
+        <section id="profile-connections" aria-labelledby="profile-connections-heading">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
-              <h2 id="profile-connections" className="text-lg font-bold">Connected platforms</h2>
+              <h2 id="profile-connections-heading" className="text-base font-bold">Connected accounts</h2>
               <p className="text-sm text-[var(--muted)]">Manage the social accounts linked to this inbox.</p>
             </div>
             <Link href="/profile#profile-connections" className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-emerald-700 hover:underline">
@@ -289,7 +337,7 @@ export default function ProfilePage() {
         </section>
 
         <section aria-labelledby="profile-legal">
-          <h2 id="profile-legal" className="mb-3 text-lg font-bold">Privacy and legal</h2>
+          <h2 id="profile-legal" className="mb-3 text-base font-bold">Links</h2>
           <nav className="app-card grid divide-y divide-[var(--border)] px-4 sm:grid-cols-3 sm:divide-x sm:divide-y-0" aria-label="Privacy and legal links">
             <Link href="/privacy" className="py-3 text-sm font-semibold hover:text-emerald-700 sm:px-3">Privacy policy</Link>
             <Link href="/terms" className="py-3 text-sm font-semibold hover:text-emerald-700 sm:px-3">Terms of service</Link>
@@ -297,26 +345,6 @@ export default function ProfilePage() {
           </nav>
         </section>
 
-        <section aria-labelledby="profile-account" className="border-t border-[var(--border)] pt-5">
-          <h2 id="profile-account" className="mb-3 text-lg font-bold">Account</h2>
-          <div className="app-card flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
-            <div className="min-w-0">
-              <p className="font-semibold">{name}</p>
-              <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm("Are you sure you want to sign out?")) {
-                  void signOut({ callbackUrl: "/" });
-                }
-              }}
-              className="inline-flex items-center gap-2 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold sm:self-auto"
-            >
-              <LogOut className="h-4 w-4" /> Sign out
-            </button>
-          </div>
-        </section>
       </div>
     </main>
   );

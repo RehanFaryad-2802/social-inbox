@@ -3,6 +3,74 @@ export type AvatarStyle = "initials" | "icon" | "colorful";
 export type CacheRetentionDays = 0 | 1 | 7 | 30;
 export type RefreshIntervalMinutes = 0 | 1 | 5 | 15;
 export type ItemsPerPage = 20 | 50 | 100;
+export type SavedPostFilters = {
+  platform: "all" | "youtube" | "facebook" | "instagram";
+  type: "all" | "video" | "image" | "text";
+  date: "all" | "today" | "7days" | "30days";
+  sort: "newest" | "oldest";
+  unreadCommentsOnly: boolean;
+};
+export type SavedInboxFilters = {
+  platform: "all" | "youtube" | "facebook" | "instagram";
+  type: "all" | "comment" | "dm";
+  read: "all" | "unread";
+  status: "inbox" | "starred" | "done";
+  date: "all" | "today" | "7days" | "30days";
+  sort: "newest" | "oldest";
+};
+export type FilterDefaults = {
+  posts: SavedPostFilters;
+  inbox: SavedInboxFilters;
+  saved: {
+    posts: boolean;
+    inbox: boolean;
+  };
+};
+
+export const defaultFilterDefaults: FilterDefaults = {
+  posts: {
+    platform: "all",
+    type: "all",
+    date: "all",
+    sort: "newest",
+    unreadCommentsOnly: false,
+  },
+  inbox: {
+    platform: "all",
+    type: "dm",
+    read: "all",
+    status: "inbox",
+    date: "all",
+    sort: "newest",
+  },
+  saved: {
+    posts: false,
+    inbox: false,
+  },
+};
+
+function isSavedPostFilters(value: unknown): value is SavedPostFilters {
+  if (!isRecord(value)) return false;
+  return (
+    ["all", "youtube", "facebook", "instagram"].includes(String(value.platform)) &&
+    ["all", "video", "image", "text"].includes(String(value.type)) &&
+    ["all", "today", "7days", "30days"].includes(String(value.date)) &&
+    ["newest", "oldest"].includes(String(value.sort)) &&
+    typeof value.unreadCommentsOnly === "boolean"
+  );
+}
+
+function isSavedInboxFilters(value: unknown): value is SavedInboxFilters {
+  if (!isRecord(value)) return false;
+  return (
+    ["all", "youtube", "facebook", "instagram"].includes(String(value.platform)) &&
+    ["all", "comment", "dm"].includes(String(value.type)) &&
+    ["all", "unread"].includes(String(value.read)) &&
+    ["inbox", "starred", "done"].includes(String(value.status)) &&
+    ["all", "today", "7days", "30days"].includes(String(value.date)) &&
+    ["newest", "oldest"].includes(String(value.sort))
+  );
+}
 
 export type AppSettings = {
   cacheEnabled: boolean;
@@ -11,6 +79,7 @@ export type AppSettings = {
   itemsPerPage: ItemsPerPage;
   theme: AppTheme;
   avatarStyle: AvatarStyle;
+  filterDefaults: FilterDefaults;
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -20,7 +89,23 @@ export const defaultAppSettings: AppSettings = {
   itemsPerPage: 20,
   theme: "light",
   avatarStyle: "initials",
+  filterDefaults: defaultFilterDefaults,
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isFilterDefaults(value: unknown): value is FilterDefaults {
+  return (
+    isRecord(value) &&
+    isSavedPostFilters(value.posts) &&
+    isSavedInboxFilters(value.inbox) &&
+    isRecord(value.saved) &&
+    typeof value.saved.posts === "boolean" &&
+    typeof value.saved.inbox === "boolean"
+  );
+}
 
 export function isCacheSchemaMissing(error: { code?: string }) {
   return ["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"]
@@ -50,6 +135,9 @@ export function appSettingsFromRow(row: Record<string, unknown> | null): AppSett
     avatarStyle: row.avatar_style === "icon" || row.avatar_style === "colorful"
       ? row.avatar_style
       : "initials",
+    filterDefaults: isFilterDefaults(row.filter_defaults)
+      ? row.filter_defaults
+      : defaultFilterDefaults,
   };
 }
 
@@ -65,7 +153,8 @@ export function isAppSettings(value: unknown): value is AppSettings {
     (settings.itemsPerPage === 20 || settings.itemsPerPage === 50 || settings.itemsPerPage === 100) &&
     (settings.theme === "light" || settings.theme === "dark" || settings.theme === "system") &&
     (settings.avatarStyle === "initials" || settings.avatarStyle === "icon" ||
-      settings.avatarStyle === "colorful")
+      settings.avatarStyle === "colorful") &&
+    isFilterDefaults(settings.filterDefaults)
   );
 }
 
@@ -73,7 +162,7 @@ export function mergeAppSettings(
   current: AppSettings,
   patch: unknown,
 ): AppSettings | null {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
+  if (!isRecord(patch)) return null;
   const entries = Object.entries(patch);
   const allowed = new Set([
     "cacheEnabled",
@@ -82,8 +171,41 @@ export function mergeAppSettings(
     "itemsPerPage",
     "theme",
     "avatarStyle",
+    "filterDefaults",
   ]);
   if (entries.length === 0 || entries.some(([key]) => !allowed.has(key))) return null;
-  const merged = { ...current, ...patch };
+  let filterDefaults = current.filterDefaults;
+  if (patch.filterDefaults !== undefined) {
+    if (!isRecord(patch.filterDefaults)) return null;
+    const filterDefaultEntries = Object.entries(patch.filterDefaults);
+    if (
+      filterDefaultEntries.length === 0 ||
+      filterDefaultEntries.some(([key]) => key !== "posts" && key !== "inbox" && key !== "saved")
+    ) return null;
+    const posts = patch.filterDefaults.posts;
+    const inbox = patch.filterDefaults.inbox;
+    const saved = patch.filterDefaults.saved;
+    if (posts !== undefined && !isSavedPostFilters(posts)) return null;
+    if (inbox !== undefined && !isSavedInboxFilters(inbox)) return null;
+    if (saved !== undefined) {
+      if (!isRecord(saved)) return null;
+      if (Object.entries(saved).some(([key, value]) =>
+        (key !== "posts" && key !== "inbox") || typeof value !== "boolean"
+      )) return null;
+    }
+    filterDefaults = {
+      posts: posts ?? current.filterDefaults.posts,
+      inbox: inbox ?? current.filterDefaults.inbox,
+      saved: {
+        posts: isRecord(saved) && typeof saved.posts === "boolean"
+          ? saved.posts
+          : current.filterDefaults.saved.posts,
+        inbox: isRecord(saved) && typeof saved.inbox === "boolean"
+          ? saved.inbox
+          : current.filterDefaults.saved.inbox,
+      },
+    };
+  }
+  const merged = { ...current, ...patch, filterDefaults };
   return isAppSettings(merged) ? merged : null;
 }

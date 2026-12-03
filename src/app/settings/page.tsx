@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Moon, Trash2 } from "lucide-react";
+import { Moon, Trash2 } from "lucide-react";
 import type { AppSettings } from "@/lib/app-settings";
 import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
+import SectionPageHeader from "@/components/section-page-header";
 
 type SettingsResponse = {
   settings: AppSettings;
@@ -108,17 +109,28 @@ export default function SettingsPage() {
 
   if (status === "loading" || (status === "authenticated" && !settings)) {
     if (status === "loading" || !error) {
-      return <main className="grid min-h-screen place-items-center text-sm text-[var(--muted)]"><Moon className="mr-2 h-4 w-4 animate-spin" />Loading settings...</main>;
+      return (
+        <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+          <SectionPageHeader title="Settings" />
+          <div className="grid min-h-[60vh] place-items-center text-sm text-[var(--muted)]"><Moon className="mr-2 h-4 w-4 animate-spin" />Loading settings...</div>
+        </main>
+      );
     }
   }
 
   if (!session) {
-    return <main className="grid min-h-screen place-items-center px-4 text-[var(--foreground)]">Sign in to manage settings.</main>;
+    return (
+      <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+        <SectionPageHeader title="Settings" />
+        <div className="grid min-h-[60vh] place-items-center px-4">Sign in to manage settings.</div>
+      </main>
+    );
   }
 
   if (!settings) {
     return (
       <main className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
+        <SectionPageHeader title="Settings" />
         <section className="mx-auto max-w-3xl rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <h1 className="text-xl font-bold">Settings unavailable</h1>
           <p role="alert" className="mt-2 break-words text-sm text-rose-700">
@@ -136,21 +148,8 @@ export default function SettingsPage() {
 
   return (
     <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      <SectionPageHeader title="Settings" />
       <div className="mx-auto max-w-2xl px-3 sm:px-5">
-        <header className="border-b border-[var(--border)] bg-[var(--surface)] mb-5">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-bold">Settings</h1>
-              <p className="break-all text-sm text-[var(--muted)]">{session.user?.email}</p>
-            </div>
-            <div className="flex items-center gap-2">
-                <Link href="/profile" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
-                  <ArrowLeft className="h-4 w-4" /> Profile
-              </Link>
-            </div>
-          </div>
-        </header>
-
         {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
 
         <div className="space-y-5">

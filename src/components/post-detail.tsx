@@ -8,12 +8,15 @@ import {
   ArrowRight,
   Copy,
   ExternalLink,
+  EyeOff,
   Heart,
   MessageCircle,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 import Avatar from "@/components/avatar";
+import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
 import type {
   InboxMessage,
@@ -65,6 +68,7 @@ export default function PostDetail({
   const [replyOpen, setReplyOpen] = useState<Record<string, boolean>>({});
   const [replying, setReplying] = useState<Record<string, boolean>>({});
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({});
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
 
   const mediaItems = useMemo<SocialPostMedia[]>(() => {
     if (post.mediaType === "carousel" && post.carouselItems?.length) {
@@ -379,71 +383,124 @@ export default function PostDetail({
                 No comments found for this post.
               </p>
             ) : (
-              <div className="space-y-3 md:max-h-[65vh] md:overflow-y-auto md:pr-1">
+              <div className="divide-y divide-[var(--border)] md:max-h-[65vh] md:overflow-y-auto md:pr-1">
                 {comments.map((message) => (
-                  <article key={`${message.platform}:${message.id}`} className="rounded-xl border border-[var(--border)] p-3">
-                    <div className="flex items-start gap-2">
-                      <Avatar name={message.senderName} src={message.senderPhoto} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold">{message.senderName}</span>
-                          <time className="text-[11px] text-[var(--muted)]">{formatTime(message.time)}</time>
-                        </div>
-                        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{message.text}</p>
-                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                  <article key={`${message.platform}:${message.id}`} className="py-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Avatar name={message.senderName} src={message.senderPhoto} className="h-8 w-8 shrink-0 text-[10px]" />
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{message.senderName}</span>
+                      <PlatformIcon platform={message.platform} className="h-3.5 w-3.5 shrink-0" />
+                      <span title="Comment" aria-label="Comment" className="inline-flex shrink-0 text-[var(--muted)]">
+                        <MessageCircle className="h-3.5 w-3.5" />
+                      </span>
+                      <time className="shrink-0 text-[10px] text-[var(--muted)]">{formatTime(message.time)}</time>
+                      <DropdownMenu
+                        label="More comment actions"
+                        closeKey={`${post.platform}:${post.id}`}
+                        triggerClassName="h-7 w-7"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void updateState(message, message.isStarred ? "unstar" : "star")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                        >
+                          <Star className="h-3.5 w-3.5" fill={message.isStarred ? "currentColor" : "none"} />
+                          {message.isStarred ? "Remove star" : "Star comment"}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void updateState(message, message.isDone ? "undone" : "done")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          {message.isDone ? "Move to inbox" : "Mark done"}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(message.text);
+                              setReplyStatus((current) => ({ ...current, [message.id]: "Text copied." }));
+                            } catch {
+                              setActionError("Could not copy text. Check browser clipboard permissions.");
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                        >
+                          <Copy className="h-3.5 w-3.5" /> Copy text
+                        </button>
+                        {message.platform === "facebook" && (
                           <button
                             type="button"
-                            onClick={() => void updateState(message, message.isStarred ? "unstar" : "star")}
-                            aria-label={message.isStarred ? "Remove star" : "Star comment"}
-                            className={`rounded-md p-1.5 ${message.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:text-amber-500"}`}
+                            role="menuitem"
+                            onClick={() => void performAction(message, "like")}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
                           >
-                            <Star className="h-4 w-4" fill={message.isStarred ? "currentColor" : "none"} />
+                            <Heart className="h-3.5 w-3.5" /> Like comment
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void updateState(message, message.isDone ? "undone" : "done")}
-                            aria-label={message.isDone ? "Move comment to inbox" : "Mark comment done"}
-                            className="rounded-md p-1.5 text-[var(--muted)] hover:text-[var(--foreground)]"
+                        )}
+                        {message.link && (
+                          <a
+                            role="menuitem"
+                            href={message.link}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
                           >
-                            <Archive className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReplyOpen((current) => ({ ...current, [message.id]: !current[message.id] }))}
-                            className="rounded-md px-2 py-1 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface-muted)]"
-                          >
-                            Reply
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(message.text);
-                                setReplyStatus((current) => ({ ...current, [message.id]: "Text copied." }));
-                              } catch {
-                                setActionError("Could not copy text. Check browser clipboard permissions.");
-                              }
-                            }}
-                            aria-label="Copy comment"
-                            className="rounded-md p-1.5 text-[var(--muted)] hover:text-[var(--foreground)]"
-                          >
-                            <Copy className="h-4 w-4" />
-                          </button>
-                          {message.platform === "facebook" && (
-                            <button type="button" onClick={() => void performAction(message, "like")} aria-label="Like comment" className="rounded-md p-1.5 text-[var(--muted)] hover:text-rose-600">
-                              <Heart className="h-4 w-4" />
-                            </button>
-                          )}
-                          <a href={message.link} target="_blank" rel="noreferrer" aria-label="Open original comment" className="rounded-md p-1.5 text-[var(--muted)] hover:text-[var(--foreground)]">
-                            <ExternalLink className="h-4 w-4" />
+                            <ExternalLink className="h-3.5 w-3.5" /> Open original comment
                           </a>
-                          <button type="button" onClick={() => void performAction(message, "hide")} className="rounded-md px-2 py-1 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface-muted)]">
-                            Hide
-                          </button>
-                          <button type="button" onClick={() => void performAction(message, "delete")} className="rounded-md px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">
-                            Delete
-                          </button>
-                        </div>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void performAction(message, "hide")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" /> Hide comment
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void performAction(message, "delete")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete comment
+                        </button>
+                      </DropdownMenu>
+                    </div>
+                    <p className={`whitespace-pre-wrap break-words text-[13px] leading-4 ${expandedComments[message.id] ? "" : "line-clamp-2"}`}>
+                      {message.text}
+                    </p>
+                    <div className="flex min-h-5 items-center gap-3 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setReplyOpen((current) => ({ ...current, [message.id]: !current[message.id] }))}
+                        className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                      >
+                        {replyOpen[message.id] ? "Close reply" : "Reply"}
+                      </button>
+                      <a
+                        href={post.permalink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                      >
+                        Open post
+                      </a>
+                      {message.text.length > 120 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedComments((current) => ({ ...current, [message.id]: !current[message.id] }))}
+                          className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)]"
+                        >
+                          {expandedComments[message.id] ? "less" : "more"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="ml-10">
                         {(message.replies?.length ?? 0) > 0 && (
                           <div className="mt-3 space-y-3 border-l-2 border-[var(--border)] pl-3">
                             {message.replies?.map((reply) => (
@@ -511,7 +568,6 @@ export default function PostDetail({
                         {replyStatus[message.id] && (
                           <p role="status" className="mt-2 text-xs text-emerald-700">{replyStatus[message.id]}</p>
                         )}
-                      </div>
                     </div>
                   </article>
                 ))}

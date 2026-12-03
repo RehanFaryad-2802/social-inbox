@@ -2,13 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertCircle, Filter, Heart, MessageCircle, RefreshCw, X } from "lucide-react";
+import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import AuthButtons from "@/components/auth-buttons";
+import DropdownMenu from "@/components/dropdown-menu";
 import PostDetail from "@/components/post-detail";
 import PlatformIcon from "@/components/platform-icon";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
+import { defaultFilterDefaults, type SavedPostFilters } from "@/lib/app-settings";
+import { useFilterDefaults } from "@/lib/use-filter-defaults";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
@@ -32,13 +35,7 @@ type PlatformFilter = "all" | PlatformName;
 type PostTypeFilter = "all" | "video" | "image" | "text";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
-type PostFilters = {
-  platform: PlatformFilter;
-  type: PostTypeFilter;
-  date: DateFilter;
-  sort: SortOrder;
-  unreadCommentsOnly: boolean;
-};
+type PostFilters = SavedPostFilters;
 
 const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -46,13 +43,7 @@ const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
   { value: "facebook", label: "Facebook" },
   { value: "instagram", label: "Instagram" },
 ];
-const defaultPostFilters: PostFilters = {
-  platform: "all",
-  type: "all",
-  date: "all",
-  sort: "newest",
-  unreadCommentsOnly: false,
-};
+const defaultPostFilters = defaultFilterDefaults.posts;
 const postDateFilters = [
   { value: "all", label: "Any time" },
   { value: "today", label: "Today" },
@@ -76,6 +67,7 @@ export default function PostsClient({
 }) {
   const { data: session, status } = useSession();
   const userId = session?.user?.id;
+  const filterDefaults = useFilterDefaults(userId, "posts");
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [connected, setConnected] = useState<PlatformName[]>([]);
   const [errors, setErrors] = useState<PostsResponse["errors"]>([]);
@@ -140,6 +132,17 @@ export default function PostsClient({
       setFiltersReady(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (!filtersReady || !filterDefaults.ready || !filterDefaults.hasSavedDefault) return;
+    setFilters(filterDefaults.defaultFilters);
+    setDraftFilters(filterDefaults.defaultFilters);
+  }, [
+    filterDefaults.defaultFilters,
+    filterDefaults.hasSavedDefault,
+    filterDefaults.ready,
+    filtersReady,
+  ]);
 
   useEffect(() => {
     if (filtersReady) {
@@ -494,7 +497,7 @@ export default function PostsClient({
                   </span>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1 overflow-visible">
                 <button
                   type="button"
                   onClick={() => {
@@ -503,11 +506,11 @@ export default function PostsClient({
                   }}
                   aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
                   aria-expanded={filterDrawerOpen}
-                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+                  className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-visible rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
                 >
                   <Filter className="h-4 w-4" aria-hidden="true" />
                   {activeFilterCount > 0 && (
-                    <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white">
+                    <span className="absolute right-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
                       {activeFilterCount}
                     </span>
                   )}
@@ -523,7 +526,7 @@ export default function PostsClient({
                   }}
                   aria-label="Refresh posts"
                   title="Refresh posts"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
                 >
                   <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                 </button>
@@ -542,6 +545,14 @@ export default function PostsClient({
                     setFilters(defaultPostFilters);
                     setDraftFilters(defaultPostFilters);
                   }}
+                  onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
+                  onResetToDefault={() => {
+                    setFilters(filterDefaults.defaultFilters);
+                    setDraftFilters(filterDefaults.defaultFilters);
+                  }}
+                  defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
+                  savingDefault={filterDefaults.saving}
+                  defaultError={filterDefaults.error}
                 />
               </aside>
               <section className="min-w-0">
@@ -650,7 +661,23 @@ export default function PostsClient({
                   const caption = post.caption || "No caption";
                   const expanded = Boolean(expandedCaptions[postKey(post)]);
                   return (
-                    <article key={postKey(post)} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                    <article key={postKey(post)} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <DropdownMenu
+                        label={`More actions for ${post.platform} post`}
+                        closeKey={JSON.stringify(filters)}
+                        containerClassName="absolute right-2 top-2 z-20"
+                        triggerClassName="bg-white/90 text-slate-700 shadow-sm hover:bg-white"
+                      >
+                        <a
+                          role="menuitem"
+                          href={post.permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-muted)]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" /> Open original post
+                        </a>
+                      </DropdownMenu>
                       <button
                         type="button"
                         onClick={() => {
@@ -770,6 +797,15 @@ export default function PostsClient({
                       setDraftFilters(defaultPostFilters);
                       setFilterDrawerOpen(false);
                     }}
+                    onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
+                    onResetToDefault={() => {
+                      setFilters(filterDefaults.defaultFilters);
+                      setDraftFilters(filterDefaults.defaultFilters);
+                      setFilterDrawerOpen(false);
+                    }}
+                    defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
+                    savingDefault={filterDefaults.saving}
+                    defaultError={filterDefaults.error}
                   />
                 </aside>
               </>
@@ -813,6 +849,11 @@ function PostsFilterSidebar({
   onChange,
   onApply,
   onReset,
+  onSaveAsDefault,
+  onResetToDefault,
+  defaultLabel,
+  savingDefault,
+  defaultError,
   onClose,
   mobile = false,
 }: {
@@ -821,6 +862,11 @@ function PostsFilterSidebar({
   onChange: (filters: PostFilters) => void;
   onApply: () => void;
   onReset: () => void;
+  onSaveAsDefault: () => void;
+  onResetToDefault: () => void;
+  defaultLabel: string;
+  savingDefault: boolean;
+  defaultError: string;
   onClose?: () => void;
   mobile?: boolean;
 }) {
@@ -888,6 +934,27 @@ function PostsFilterSidebar({
         />
         <span>Unread comments only</span>
       </label>
+      <div className="mb-3 rounded-lg border border-[var(--border)] p-2.5">
+        <p className="mb-2 text-[11px] font-semibold text-[var(--muted)]">{defaultLabel}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={savingDefault}
+            onClick={onSaveAsDefault}
+            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold disabled:opacity-50"
+          >
+            {savingDefault ? "Saving..." : "Save as default"}
+          </button>
+          <button
+            type="button"
+            onClick={onResetToDefault}
+            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold"
+          >
+            Reset to default
+          </button>
+        </div>
+        {defaultError && <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>}
+      </div>
       <div className="flex gap-2 border-t border-[var(--border)] pt-3">
         <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
           Reset
