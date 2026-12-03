@@ -24,6 +24,7 @@ import {
 import type { InboxMessage, InboxReply, PlatformName } from "@/lib/platforms/types";
 import AuthButtons from "@/components/auth-buttons";
 import Avatar from "@/components/avatar";
+import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
 import ConversationRow from "@/components/conversation-row";
 import DropdownMenu from "@/components/dropdown-menu";
@@ -984,7 +985,9 @@ export default function InboxPage() {
           </aside>
 
           <section className="min-w-0">
-            {typeFilter === "dm" ? (
+            {!loading && data?.connected.length === 0 && allMessages.length === 0 ? (
+              <ConnectAccountsEmptyState destination="inbox" />
+            ) : typeFilter === "dm" ? (
               <div className="grid gap-3 md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
                 <section
                   className={`space-y-4 md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${

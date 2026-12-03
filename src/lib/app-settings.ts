@@ -107,6 +107,44 @@ export function isFilterDefaults(value: unknown): value is FilterDefaults {
   );
 }
 
+export function areFilterDefaultsEqual(left: FilterDefaults, right: FilterDefaults) {
+  return JSON.stringify({
+    posts: {
+      platform: left.posts.platform,
+      type: left.posts.type,
+      date: left.posts.date,
+      sort: left.posts.sort,
+      unreadCommentsOnly: left.posts.unreadCommentsOnly,
+    },
+    inbox: {
+      platform: left.inbox.platform,
+      type: left.inbox.type,
+      read: left.inbox.read,
+      status: left.inbox.status,
+      date: left.inbox.date,
+      sort: left.inbox.sort,
+    },
+    saved: { posts: left.saved.posts, inbox: left.saved.inbox },
+  }) === JSON.stringify({
+    posts: {
+      platform: right.posts.platform,
+      type: right.posts.type,
+      date: right.posts.date,
+      sort: right.posts.sort,
+      unreadCommentsOnly: right.posts.unreadCommentsOnly,
+    },
+    inbox: {
+      platform: right.inbox.platform,
+      type: right.inbox.type,
+      read: right.inbox.read,
+      status: right.inbox.status,
+      date: right.inbox.date,
+      sort: right.inbox.sort,
+    },
+    saved: { posts: right.saved.posts, inbox: right.saved.inbox },
+  });
+}
+
 export function isCacheSchemaMissing(error: { code?: string }) {
   return ["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"]
     .includes(error.code ?? "");

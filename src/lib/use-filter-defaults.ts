@@ -61,7 +61,7 @@ export function useFilterDefaults<Page extends FilterPage>(
         if (!active) return;
         if (result.storageAvailable === false || result.filterDefaultsAvailable === false) {
           setDefaults(localDefaults ?? defaultFilterDefaults);
-          setError(result.warning || "Apply the saved-filter migration to sync defaults across devices; local defaults are still available.");
+          setError("");
           return;
         }
         if (!isFilterDefaults(result.settings?.filterDefaults)) {

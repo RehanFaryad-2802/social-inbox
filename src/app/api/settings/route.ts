@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import {
   appSettingsFromRow,
+  areFilterDefaultsEqual,
   defaultAppSettings,
   isCacheSchemaMissing,
   mergeAppSettings,
@@ -150,12 +151,11 @@ export async function PATCH(request: Request) {
     if (!settings) {
       return NextResponse.json({ error: "Choose valid settings values." }, { status: 400 });
     }
-    if (
-      patch &&
-      typeof patch === "object" &&
-      "filterDefaults" in patch &&
-      !stored.filterDefaultsAvailable
-    ) {
+    const filterDefaultsChanged = !areFilterDefaultsEqual(
+      settings.filterDefaults,
+      previousSettings.filterDefaults,
+    );
+    if (!stored.filterDefaultsAvailable && filterDefaultsChanged) {
       return NextResponse.json(
         { error: "Apply the saved-filter migration before syncing filter defaults to your account." },
         { status: 503 },

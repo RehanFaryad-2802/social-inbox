@@ -69,7 +69,14 @@ export default function SettingsPage() {
       const response = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(nextSettings),
+        body: JSON.stringify({
+          cacheEnabled: nextSettings.cacheEnabled,
+          cacheRetentionDays: nextSettings.cacheRetentionDays,
+          refreshIntervalMinutes: nextSettings.refreshIntervalMinutes,
+          itemsPerPage: nextSettings.itemsPerPage,
+          theme: nextSettings.theme,
+          avatarStyle: nextSettings.avatarStyle,
+        }),
       });
       const result = await response.json() as SettingsResponse;
       if (!response.ok) throw new Error(result.error || "Could not save settings.");

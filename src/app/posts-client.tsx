@@ -6,6 +6,7 @@ import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw, X }
 import Image from "next/image";
 import Link from "next/link";
 import AuthButtons from "@/components/auth-buttons";
+import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import DropdownMenu from "@/components/dropdown-menu";
 import PostDetail from "@/components/post-detail";
 import PlatformIcon from "@/components/platform-icon";
@@ -612,22 +613,15 @@ export default function PostsClient({
                 ))}
               </div>
             ) : posts.length === 0 ? (
-              <section className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-14 text-center">
-                <MessageCircle className="mx-auto h-8 w-8 text-slate-400" />
-                <h2 className="mt-3 font-semibold text-slate-800">
-                  {connected.length === 0 ? "No accounts connected" : "No posts found"}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  {connected.length === 0
-                    ? "Connect YouTube, Facebook, or Instagram to see your posts here."
-                    : "We could not find posts on the connected accounts."}
-                </p>
-                {connected.length === 0 && (
-                  <a href="/profile#profile-connections" className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">
-                    Manage connections
-                  </a>
-                )}
-              </section>
+              connected.length === 0
+                ? <ConnectAccountsEmptyState destination="posts" />
+                : (
+                    <section className="app-card px-4 py-12 text-center">
+                      <MessageCircle className="mx-auto h-8 w-8 text-[var(--muted)]" />
+                      <h2 className="mt-3 font-semibold text-[var(--foreground)]">No posts found</h2>
+                      <p className="mt-1 text-sm text-[var(--muted)]">We could not find posts on the connected accounts.</p>
+                    </section>
+                  )
             ) : filteredPosts.length === 0 ? (
               <section className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center text-sm text-slate-500">
                 No posts match these filters in the loaded pages.

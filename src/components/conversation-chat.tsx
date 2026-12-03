@@ -95,7 +95,7 @@ export default function ConversationChat({
   }
 
   return (
-    <section className="fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:py-0 md:shadow-sm">
+    <section className="fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-white pt-[env(safe-area-inset-top)] md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:py-0 md:shadow-sm">
       <header className="flex items-center gap-3 border-b border-slate-200 px-3 py-3">
         <button
           type="button"
@@ -204,7 +204,7 @@ export default function ConversationChat({
         </p>
       )}
       <form
-        className="space-y-2 border-t border-slate-200 bg-white p-3"
+        className="shrink-0 space-y-2 border-t border-slate-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-3"
         onSubmit={(event) => {
           event.preventDefault();
           onSend();
