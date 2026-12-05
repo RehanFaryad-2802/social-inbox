@@ -8,6 +8,7 @@ export type SavedPostFilters = {
   type: "all" | "video" | "image" | "text";
   date: "all" | "today" | "7days" | "30days";
   sort: "newest" | "oldest";
+  hasComments?: boolean;
   unreadCommentsOnly: boolean;
 };
 export type SavedInboxFilters = {
@@ -33,6 +34,7 @@ export const defaultFilterDefaults: FilterDefaults = {
     type: "all",
     date: "all",
     sort: "newest",
+    hasComments: false,
     unreadCommentsOnly: false,
   },
   inbox: {
@@ -56,6 +58,7 @@ function isSavedPostFilters(value: unknown): value is SavedPostFilters {
     ["all", "video", "image", "text"].includes(String(value.type)) &&
     ["all", "today", "7days", "30days"].includes(String(value.date)) &&
     ["newest", "oldest"].includes(String(value.sort)) &&
+    (value.hasComments === undefined || typeof value.hasComments === "boolean") &&
     typeof value.unreadCommentsOnly === "boolean"
   );
 }

@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Providers from "@/components/providers";
 import AppNavigation from "@/components/app-navigation";
+import UnreadCountProvider from "@/components/unread-count-provider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -33,8 +34,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full">
         <Providers>
-          <AppNavigation />
-          <div className="app-page-content">{children}</div>
+          <UnreadCountProvider>
+            <AppNavigation />
+            <div className="app-page-content">{children}</div>
+          </UnreadCountProvider>
         </Providers>
       </body>
     </html>

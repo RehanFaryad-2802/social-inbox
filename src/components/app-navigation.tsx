@@ -17,6 +17,7 @@ import {
   UserRound,
 } from "lucide-react";
 import Avatar from "@/components/avatar";
+import { useUnreadCount } from "@/components/unread-count-provider";
 
 const tabs = [
   { href: "/", label: "Posts", icon: LayoutGrid },
@@ -34,59 +35,13 @@ const accountLinks = [
 export default function AppNavigation() {
   const pathname = usePathname();
   const { data: session } = useSession();
-  const [inboxUnreadSummary, setInboxUnreadSummary] = useState<{
-    userId: string;
-    count: number;
-  } | null>(null);
+  const { unreadCount: inboxUnreadCount } = useUnreadCount();
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const previousPath = useRef(pathname);
   const name = session?.user?.name || "Profile";
   const email = session?.user?.email || "";
-  const inboxUnreadCount = inboxUnreadSummary && session?.user?.id === inboxUnreadSummary.userId
-    ? inboxUnreadSummary.count
-    : 0;
-
-  useEffect(() => {
-    const userId = session?.user?.id;
-    if (!userId) return;
-
-    let active = true;
-    const refreshUnreadCount = async () => {
-      try {
-        const response = await fetch("/api/inbox?summary=1", { cache: "no-store" });
-        const result = await response.json() as { unreadCount?: number; error?: string };
-        if (!response.ok) throw new Error(result.error || "Could not load unread inbox count.");
-        const unreadCount = result.unreadCount;
-        if (typeof unreadCount !== "number" || !Number.isSafeInteger(unreadCount)) {
-          throw new Error("The inbox unread count response was invalid.");
-        }
-        if (active) setInboxUnreadSummary({ userId, count: unreadCount });
-      } catch (error) {
-        console.error("Could not refresh unread inbox count:", error);
-      }
-    };
-    const onUnreadCount = (event: Event) => {
-      if (
-        event instanceof CustomEvent &&
-        typeof event.detail === "number" &&
-        Number.isSafeInteger(event.detail)
-      ) {
-        setInboxUnreadSummary({ userId, count: event.detail });
-      }
-    };
-
-    if (!pathname.startsWith("/inbox")) void refreshUnreadCount();
-    window.addEventListener("focus", refreshUnreadCount);
-    window.addEventListener("social-inbox:unread-count", onUnreadCount);
-    return () => {
-      active = false;
-      window.removeEventListener("focus", refreshUnreadCount);
-      window.removeEventListener("social-inbox:unread-count", onUnreadCount);
-    };
-  }, [pathname, session?.user?.id]);
-
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;

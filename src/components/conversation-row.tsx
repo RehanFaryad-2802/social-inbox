@@ -7,15 +7,18 @@ import type { DmConversation } from "@/components/conversation-chat";
 
 export default function ConversationRow({
   conversation,
+  isSelected = false,
   onOpen,
   onToggleStar,
   onToggleDone,
 }: {
   conversation: DmConversation;
+  isSelected?: boolean;
   onOpen: () => void;
   onToggleStar: () => void;
   onToggleDone: () => void;
 }) {
+  const unread = conversation.unreadCount > 0;
   const preview = conversation.latestMessage.subject
     ? `${conversation.latestMessage.subject} · ${conversation.latestMessage.snippet || conversation.latestMessage.text}`
     : conversation.latestMessage.senderName === "You"
@@ -23,19 +26,35 @@ export default function ConversationRow({
       : conversation.latestMessage.text;
 
   return (
-    <article className={`flex items-center gap-2 rounded-xl border bg-white p-2.5 shadow-sm ${conversation.unreadCount ? "border-slate-300" : "border-slate-200"}`}>
+    <article
+      className={`relative flex items-center gap-2 rounded-xl border p-2.5 shadow-sm ${
+        isSelected
+          ? "border-[var(--inbox-selected-accent)] bg-[var(--inbox-selected-background)]"
+          : unread
+            ? "border-slate-300 bg-white"
+            : "border-slate-200 bg-slate-100"
+      }`}
+    >
+      {isSelected && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-[3px] rounded-l-xl bg-[var(--inbox-selected-accent)]"
+        />
+      )}
       <button
         type="button"
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
       >
-        {conversation.unreadCount > 0 && (
+        {unread && (
           <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label={`${conversation.unreadCount} unread messages`} />
         )}
         <Avatar name={conversation.senderName} src={conversation.senderPhoto} className="h-10 w-10 text-sm" />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-slate-900">{conversation.senderName}</span>
+            <span className={`truncate text-sm text-slate-900 ${unread ? "font-bold" : "font-normal"}`}>
+              {conversation.senderName}
+            </span>
             <PlatformIcon platform={conversation.platform} />
           </span>
           <span className="mt-0.5 block truncate text-sm text-slate-600">{preview}</span>

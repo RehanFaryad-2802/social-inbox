@@ -19,7 +19,6 @@ import {
   Search,
   Send,
   Star,
-  X,
 } from "lucide-react";
 import type {
   ConnectionStatus,
@@ -36,10 +35,15 @@ import { GmailThreadRow, GmailThreadView } from "@/components/gmail-mail-view";
 import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
 import NoticeInfo from "@/components/notice-info";
+import FilterPanel, {
+  type FilterPanelDropdown,
+  type FilterPanelSection,
+} from "@/components/filter-panel";
+import { useUnreadCount } from "@/components/unread-count-provider";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { defaultFilterDefaults, type SavedInboxFilters } from "@/lib/app-settings";
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
-import { getNoticeById, type NoticeId } from "@/lib/notices";
+import type { NoticeId } from "@/lib/notices";
 
 type InboxResponse = {
   messages: InboxMessage[];
@@ -167,6 +171,7 @@ function conversationSearchMatches(conversation: DmConversation, query: string) 
 
 export default function InboxPage() {
   const { data: session, status } = useSession();
+  const { unreadCount: sharedUnreadCount, setUnreadCount } = useUnreadCount();
   const userId = session?.user?.id;
   const filterDefaults = useFilterDefaults(userId, "inbox");
   const [data, setData] = useState<InboxResponse | null>(null);
@@ -291,6 +296,9 @@ export default function InboxPage() {
       : action === "unread"
         ? -messages.filter((message) => !isUnreadMessage(message)).length
         : 0;
+    if (unreadDelta !== 0) {
+      setUnreadCount((current) => Math.max(0, current - unreadDelta));
+    }
     setData((current) =>
       current && {
         ...current,
@@ -320,6 +328,9 @@ export default function InboxPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not save inbox status.");
     } catch (error) {
+      if (unreadDelta !== 0) {
+        setUnreadCount((current) => Math.max(0, current + unreadDelta));
+      }
       setData((current) =>
         current && {
           ...current,
@@ -338,7 +349,7 @@ export default function InboxPage() {
       );
       setStateActionError(error instanceof Error ? error.message : "Could not save inbox status.");
     }
-  }, []);
+  }, [setUnreadCount]);
 
   const updateMessageState = useCallback(async (message: InboxMessage, action: StateAction) => {
     await updateMessagesState([message], action);
@@ -923,7 +934,11 @@ export default function InboxPage() {
       allConversations.reduce((count, conversation) => count + conversation.unreadCount, 0),
     [allConversations, allMessages],
   );
-  const unreadCount = data?.unreadCount ?? calculatedUnreadCount;
+  const inboxDataUnreadCount = data?.unreadCount ?? calculatedUnreadCount;
+  const unreadCount = sharedUnreadCount;
+  useEffect(() => {
+    if (data) setUnreadCount(inboxDataUnreadCount);
+  }, [data, inboxDataUnreadCount, setUnreadCount]);
   const todayCount = useMemo(() => {
     const now = new Date(currentTime);
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -974,15 +989,90 @@ export default function InboxPage() {
     updateFilters({ ...draftFilters, platform }, true, true);
   }
 
-  function resetFilters() {
-    updateFilters(defaultInboxFilters, false);
-    setSidebarOpen(false);
-  }
-
   function resetToDefault() {
     updateFilters(filterDefaults.defaultFilters, false);
     setSidebarOpen(false);
   }
+
+  const inboxFilterSections: FilterPanelSection[] = [
+    {
+      title: "Platform",
+      value: draftFilters.platform,
+      options: platformFilters.map((platform) => ({
+        value: platform,
+        label: formatFilterLabel(platform, "Platform"),
+        count: platformCounts[platform],
+      })),
+      onChange: (value) => {
+        const selected = platformFilters.find((platform) => platform === value);
+        if (selected) selectPlatformFilter(selected);
+      },
+    },
+    {
+      title: "Type",
+      value: draftFilters.type,
+      options: [
+        { value: "dm", label: "DMs", count: typeCounts.dm },
+        { value: "comment", label: "Comments", count: typeCounts.comment },
+      ],
+      onChange: (value) => {
+        if (value === "dm" || value === "comment") {
+          updateFilters({ ...draftFilters, type: value }, false);
+        }
+      },
+    },
+    {
+      title: "Status",
+      value: draftFilters.status,
+      options: statusFilters.map((filter) => ({
+        value: filter,
+        label: formatFilterLabel(filter, "Status"),
+        count: statusCounts[filter],
+      })),
+      onChange: (value) => {
+        const selected = statusFilters.find((filter) => filter === value);
+        if (selected) updateFilters({ ...draftFilters, status: selected }, false);
+      },
+    },
+    {
+      title: "Read status",
+      value: draftFilters.read,
+      options: readFilters.map((filter) => ({
+        value: filter,
+        label: formatFilterLabel(filter, "Read status"),
+        count: readCounts[filter],
+      })),
+      onChange: (value) => {
+        const selected = readFilters.find((filter) => filter === value);
+        if (selected) updateFilters({ ...draftFilters, read: selected }, false);
+      },
+    },
+  ];
+  const filterPanelDate: FilterPanelDropdown = {
+    title: "Date",
+    value: draftFilters.date,
+    options: dateFilters,
+    onChange: (value) => {
+      const selected = dateFilters.find((filter) => filter.value === value);
+      if (selected) updateFilters({ ...draftFilters, date: selected.value }, false);
+    },
+  };
+  const filterPanelSort: FilterPanelDropdown = {
+    title: "Sort",
+    value: draftFilters.sort,
+    options: [
+      { value: "newest", label: "Newest first" },
+      { value: "oldest", label: "Oldest first" },
+    ],
+    onChange: (value) => {
+      if (value === "newest" || value === "oldest") {
+        updateFilters({ ...draftFilters, sort: value }, false);
+      }
+    },
+  };
+  const filterDefaultLabel = JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters)
+    ? "Default filter"
+    : "Modified";
 
   function renderConversationDetail(conversation: DmConversation) {
     const shared = {
@@ -1035,6 +1125,7 @@ export default function InboxPage() {
   function renderConversationRow(conversation: DmConversation) {
     const rowProps = {
       conversation,
+      isSelected: conversation.key === selectedConversationKey,
       onOpen: () => void openConversation(conversation),
       onToggleStar: () => void updateConversationState(
         conversation,
@@ -1059,7 +1150,6 @@ export default function InboxPage() {
 
   useEffect(() => {
     document.title = unreadCount > 0 ? `(${unreadCount}) social-inbox` : "social-inbox";
-    window.dispatchEvent(new CustomEvent("social-inbox:unread-count", { detail: unreadCount }));
   }, [unreadCount]);
 
   useEffect(() => {
@@ -1161,11 +1251,12 @@ export default function InboxPage() {
               }}
               aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
               aria-expanded={sidebarOpen}
-              className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-visible rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+              className="relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 overflow-visible rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--foreground)] md:hidden"
             >
               <Filter className="h-4 w-4" aria-hidden="true" />
+              <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="absolute right-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
+                <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
                   {activeFilterCount}
                 </span>
               )}
@@ -1290,18 +1381,13 @@ export default function InboxPage() {
 
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[240px_minmax(0,1fr)]">
           <aside className="hidden h-full min-h-0 overflow-y-auto overscroll-contain md:block">
-            <InboxFilterSidebar
-              filters={draftFilters}
-              platformCounts={platformCounts}
-              typeCounts={typeCounts}
-              statusCounts={statusCounts}
-              readCounts={readCounts}
-              onChange={updateFilters}
-              onPlatformSelect={selectPlatformFilter}
-              onReset={resetFilters}
+            <FilterPanel
+              sections={inboxFilterSections}
+              date={filterPanelDate}
+              sort={filterPanelSort}
+              defaultLabel={filterDefaultLabel}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
-              defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
               savingDefault={filterDefaults.saving}
               defaultError={filterDefaults.error}
             />
@@ -1871,201 +1957,21 @@ export default function InboxPage() {
             aria-label="Inbox filters"
             className="filter-drawer fixed left-0 top-[52px] bottom-[calc(56px+env(safe-area-inset-bottom))] z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
           >
-            <InboxFilterSidebar
-              mobile
-              filters={draftFilters}
-              platformCounts={platformCounts}
-              typeCounts={typeCounts}
-              statusCounts={statusCounts}
-              readCounts={readCounts}
-              onChange={updateFilters}
-              onPlatformSelect={selectPlatformFilter}
-              onReset={resetFilters}
+            <FilterPanel
+              sections={inboxFilterSections}
+              date={filterPanelDate}
+              sort={filterPanelSort}
+              defaultLabel={filterDefaultLabel}
+              onClose={() => setSidebarOpen(false)}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
-              defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
               savingDefault={filterDefaults.saving}
               defaultError={filterDefaults.error}
-              onClose={() => setSidebarOpen(false)}
             />
           </aside>
         </>
       )}
     </main>
-  );
-}
-
-function InboxFilterSidebar({
-  filters,
-  platformCounts,
-  typeCounts,
-  statusCounts,
-  readCounts,
-  onChange,
-  onPlatformSelect,
-  onReset,
-  onSaveAsDefault,
-  onResetToDefault,
-  defaultLabel,
-  savingDefault,
-  defaultError,
-  onClose,
-  mobile = false,
-}: {
-  filters: InboxFilters;
-  platformCounts: Record<PlatformFilter, number>;
-  typeCounts: Record<TypeFilter, number>;
-  statusCounts: Record<StatusFilter, number>;
-  readCounts: Record<ReadFilter, number>;
-  onChange: (filters: InboxFilters) => void;
-  onPlatformSelect: (platform: PlatformFilter) => void;
-  onReset: () => void;
-  onSaveAsDefault: () => void;
-  onResetToDefault: () => void;
-  defaultLabel: string;
-  savingDefault: boolean;
-  defaultError: string;
-  onClose?: () => void;
-  mobile?: boolean;
-}) {
-  return (
-    <div className="app-card p-3">
-      <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
-        <h2 className="text-sm font-bold text-[var(--foreground)]">Filters</h2>
-        {mobile && (
-          <button type="button" onClick={onClose} aria-label="Close filters" className="rounded-full p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)]">
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-      <FilterGroup
-        title="Platform"
-        filters={platformFilters}
-        selected={filters.platform}
-        counts={platformCounts}
-        onSelect={onPlatformSelect}
-      />
-      <FilterGroup
-        title="Type"
-        filters={["dm", "comment"]}
-        selected={filters.type}
-        counts={typeCounts}
-        onSelect={(type) => onChange({ ...filters, type })}
-      />
-      <FilterGroup
-        title="Status"
-        filters={statusFilters}
-        selected={filters.status}
-        counts={statusCounts}
-        onSelect={(status) => onChange({ ...filters, status })}
-      />
-      <FilterGroup
-        title="Read status"
-        filters={readFilters}
-        selected={filters.read}
-        counts={readCounts}
-        onSelect={(read) => onChange({ ...filters, read })}
-      />
-      <div className="mb-3 rounded-lg border border-[var(--border)] p-2.5">
-        <p className="mb-2 text-[11px] font-semibold text-[var(--muted)]">{defaultLabel}</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={savingDefault}
-            onClick={onSaveAsDefault}
-            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold disabled:opacity-50"
-          >
-            {savingDefault ? "Saving..." : "Save as default"}
-          </button>
-          <button
-            type="button"
-            onClick={onResetToDefault}
-            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold"
-          >
-            Reset to default
-          </button>
-        </div>
-        {defaultError === getNoticeById("settings-device-only").message ? (
-          <div role="status" className="mt-2"><NoticeInfo noticeId="settings-device-only" /></div>
-        ) : defaultError ? (
-          <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>
-        ) : null}
-      </div>
-      <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-        <h3 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
-          Date
-        </h3>
-        <label className="block text-xs font-semibold text-[var(--muted)]">
-          <span className="sr-only">Date</span>
-          <select
-            value={filters.date}
-            onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
-            className="block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-sm text-[var(--foreground)]"
-          >
-            {dateFilters.map((filter) => (
-              <option key={filter.value} value={filter.value}>{filter.label}</option>
-            ))}
-          </select>
-        </label>
-      </section>
-      <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-        <h3 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
-          Sort
-        </h3>
-        <label className="block text-xs font-semibold text-[var(--muted)]">
-          <span className="sr-only">Sort</span>
-          <select
-            value={filters.sort}
-            onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
-            className="block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-sm text-[var(--foreground)]"
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-          </select>
-        </label>
-      </section>
-      <div className="flex gap-2 border-t border-[var(--border)] pt-3">
-        <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
-          Reset
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function FilterGroup<T extends string>({
-  title,
-  filters,
-  selected,
-  counts,
-  onSelect,
-}: {
-  title: string;
-  filters: T[];
-  selected: T;
-  counts: Record<T, number>;
-  onSelect: (filter: T) => void;
-}) {
-  return (
-    <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-      <h2 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
-        {title}
-      </h2>
-      <div className="space-y-1.5">
-        {filters.map((filter) => (
-          <button
-            key={filter}
-            type="button"
-            onClick={() => onSelect(filter)}
-            aria-pressed={selected === filter}
-            className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${selected === filter ? "bg-slate-950 text-white" : "text-[var(--foreground)] hover:bg-[var(--surface-muted)]"}`}
-          >
-            <span>{formatFilterLabel(filter, title)}</span>
-            <span className={`rounded-full px-2 py-0.5 text-xs ${selected === filter ? "bg-white/15 text-white" : "bg-[var(--surface-muted)] text-[var(--muted)]"}`}>{counts[filter]}</span>
-          </button>
-        ))}
-      </div>
-    </section>
   );
 }
 

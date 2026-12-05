@@ -13,6 +13,10 @@
   --error-background: #fff7ed;
   --error-border: #fed7aa;
   --error-foreground: #9a3412;
+  --inbox-selected-background: #e8f1ff;
+  --inbox-selected-accent: #2563eb;
+  --filter-selected-background: #1e293b;
+  --filter-selected-foreground: #ffffff;
 }
 
 @theme inline {
@@ -35,6 +39,10 @@
   --error-background: #3b241b;
   --error-border: #854d0e;
   --error-foreground: #fed7aa;
+  --inbox-selected-background: #26384b;
+  --inbox-selected-accent: #60a5fa;
+  --filter-selected-background: #e2e8f0;
+  --filter-selected-foreground: #0f172a;
 }
 
 :root[data-theme="dark"] .bg-slate-50,

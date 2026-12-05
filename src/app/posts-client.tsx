@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw, X } from "lucide-react";
+import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import AuthButtons from "@/components/auth-buttons";
@@ -11,10 +11,10 @@ import DropdownMenu from "@/components/dropdown-menu";
 import PostDetail from "@/components/post-detail";
 import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
+import FilterPanel, { type FilterPanelSection } from "@/components/filter-panel";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { defaultFilterDefaults, type SavedPostFilters } from "@/lib/app-settings";
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
-import { getNoticeById } from "@/lib/notices";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
@@ -37,7 +37,6 @@ type InboxResponse = {
 type PlatformFilter = "all" | Exclude<PlatformName, "gmail">;
 type PostTypeFilter = "all" | "video" | "image" | "text";
 type DateFilter = "all" | "today" | "7days" | "30days";
-type SortOrder = "newest" | "oldest";
 type PostFilters = SavedPostFilters;
 
 const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
@@ -54,9 +53,31 @@ const postDateFilters = [
   { value: "7days", label: "Last 7 days" },
   { value: "30days", label: "Last 30 days" },
 ] as const;
+const postTypeFilters = [
+  { value: "all", label: "All types" },
+  { value: "video", label: "Video" },
+  { value: "image", label: "Image" },
+  { value: "text", label: "Text" },
+] as const;
 
 function postKey(post: Pick<SocialPost, "platform" | "id">) {
   return `${post.platform}:${post.id}`;
+}
+
+function isTextPost(post: SocialPost) {
+  return post.mediaType !== "video" &&
+    !post.mediaUrl &&
+    !post.thumbnailUrl &&
+    !post.carouselItems?.length;
+}
+
+function normalizePostFilters(filters: PostFilters): PostFilters {
+  return {
+    ...defaultPostFilters,
+    ...filters,
+    hasComments: filters.hasComments === true,
+    unreadCommentsOnly: filters.platform !== "tiktok" && filters.unreadCommentsOnly,
+  };
 }
 
 function formatTime(value: string) {
@@ -72,6 +93,7 @@ export default function PostsClient({
   const { data: session, status } = useSession();
   const userId = session?.user?.id;
   const filterDefaults = useFilterDefaults(userId, "posts");
+  const defaultPostFiltersForDisplay = normalizePostFilters(filterDefaults.defaultFilters);
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [connected, setConnected] = useState<PlatformName[]>([]);
   const [errors, setErrors] = useState<PostsResponse["errors"]>([]);
@@ -125,6 +147,7 @@ export default function PostsClient({
             ? parsed.date as DateFilter
             : "all",
           sort: parsed.sort === "oldest" ? "oldest" : "newest",
+          hasComments: parsed.hasComments === true,
           unreadCommentsOnly: parsed.platform !== "tiktok" && parsed.unreadCommentsOnly === true,
         };
         setFilters(restored);
@@ -140,9 +163,7 @@ export default function PostsClient({
   useEffect(() => {
     if (!filtersReady || !filterDefaults.ready || !filterDefaults.hasSavedDefault) return;
     const savedFilters = filterDefaults.defaultFilters;
-    const normalized = savedFilters.platform === "tiktok"
-      ? { ...savedFilters, unreadCommentsOnly: false }
-      : savedFilters;
+    const normalized = normalizePostFilters(savedFilters);
     setFilters(normalized);
     setDraftFilters(normalized);
   }, [
@@ -368,10 +389,7 @@ export default function PostsClient({
           ? now - 30 * 24 * 60 * 60 * 1000
           : null;
     return posts.filter((post) => {
-      const isText = post.mediaType !== "video" &&
-        !post.mediaUrl &&
-        !post.thumbnailUrl &&
-        !post.carouselItems?.length;
+      const isText = isTextPost(post);
       const matchesType = filters.type === "all" ||
         (filters.type === "text" && isText) ||
         (filters.type === "video" && post.mediaType === "video") ||
@@ -379,6 +397,9 @@ export default function PostsClient({
       return (
         (filters.platform === "all" || post.platform === filters.platform) &&
         matchesType &&
+        (!filters.hasComments ||
+          (post.commentCount ?? 0) > 0 ||
+          comments.some((comment) => comment.platform === post.platform && comment.postId === post.id)) &&
         (!filters.unreadCommentsOnly ||
           filters.platform === "tiktok" ||
           Boolean(unreadPostKeys?.has(postKey(post)))) &&
@@ -388,7 +409,7 @@ export default function PostsClient({
       const difference = (Date.parse(a.publishedAt) || 0) - (Date.parse(b.publishedAt) || 0);
       return filters.sort === "newest" ? -difference : difference;
     });
-  }, [filters, posts, unreadPostKeys]);
+  }, [comments, filters, posts, unreadPostKeys]);
   const platformCounts = useMemo(() => ({
     all: posts.length,
     youtube: posts.filter((post) => post.platform === "youtube").length,
@@ -396,17 +417,87 @@ export default function PostsClient({
     instagram: posts.filter((post) => post.platform === "instagram").length,
     tiktok: posts.filter((post) => post.platform === "tiktok").length,
   }), [posts]);
+  const typeCounts = useMemo(() => {
+    const platformPosts = posts.filter(
+      (post) => filters.platform === "all" || post.platform === filters.platform,
+    );
+    return {
+      all: platformPosts.length,
+      video: platformPosts.filter((post) => post.mediaType === "video").length,
+      image: platformPosts.filter((post) => !isTextPost(post) && post.mediaType !== "video").length,
+      text: platformPosts.filter(isTextPost).length,
+    };
+  }, [filters.platform, posts]);
+  const hasCommentsCount = useMemo(
+    () => posts.filter(
+      (post) =>
+        (filters.platform === "all" || post.platform === filters.platform) &&
+        ((post.commentCount ?? 0) > 0 ||
+          comments.some((comment) => comment.platform === post.platform && comment.postId === post.id)),
+    ).length,
+    [comments, filters.platform, posts],
+  );
+  const postFilterSections: FilterPanelSection[] = [
+    {
+      title: "Platform",
+      value: filters.platform,
+      options: platformFilters.map((item) => ({
+        value: item.value,
+        label: item.label,
+        count: platformCounts[item.value],
+      })),
+      onChange: (value) => {
+        const selected = platformFilters.find((item) => item.value === value);
+        if (selected) updateFilters({ ...filters, platform: selected.value });
+      },
+    },
+    {
+      title: "Type",
+      value: filters.type,
+      options: postTypeFilters.map((item) => ({
+        value: item.value,
+        label: item.label,
+        count: typeCounts[item.value],
+      })),
+      onChange: (value) => {
+        const selected = postTypeFilters.find((item) => item.value === value);
+        if (selected) updateFilters({ ...filters, type: selected.value });
+      },
+    },
+    {
+      title: "Has comments",
+      value: filters.hasComments ? "yes" : "all",
+      options: [
+        { value: "all", label: "Any", count: platformCounts[filters.platform] },
+        { value: "yes", label: "Has comments", count: hasCommentsCount },
+      ],
+      onChange: (value) => updateFilters({ ...filters, hasComments: value === "yes" }),
+    },
+    {
+      title: "Comment status",
+      value: filters.unreadCommentsOnly ? "unread" : "all",
+      options: [
+        { value: "all", label: "All" },
+        {
+          value: "unread",
+          label: "Unread only",
+          count: unreadPostKeys?.size,
+          disabled: filters.platform === "tiktok",
+        },
+      ],
+      onChange: (value) => updateFilters({ ...filters, unreadCommentsOnly: value === "unread" }),
+    },
+  ];
   const activeFilterCount = [
     filters.platform !== "all",
     filters.type !== "all",
+    filters.hasComments === true,
     filters.date !== "all",
     filters.sort !== "newest",
     filters.unreadCommentsOnly && filters.platform !== "tiktok",
   ].filter(Boolean).length;
   function updateFilters(nextFilters: PostFilters) {
-    const normalized = nextFilters.platform === "tiktok"
-      ? { ...nextFilters, unreadCommentsOnly: false }
-      : nextFilters;
+    const normalized = normalizePostFilters(nextFilters);
     setFilters(normalized);
     setDraftFilters(normalized);
   }
@@ -543,11 +634,12 @@ export default function PostsClient({
                   }}
                   aria-label={`Open filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}
                   aria-expanded={filterDrawerOpen}
-                  className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-visible rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] md:hidden"
+                  className="relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 overflow-visible rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--foreground)] md:hidden"
                 >
                   <Filter className="h-4 w-4" aria-hidden="true" />
+                  <span>Filters</span>
                   {activeFilterCount > 0 && (
-                    <span className="absolute right-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
+                    <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-700 px-1 text-[10px] font-bold text-white ring-2 ring-[var(--surface)]">
                       {activeFilterCount}
                     </span>
                   )}
@@ -573,17 +665,40 @@ export default function PostsClient({
 
             <div className="grid gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
               <aside className="hidden self-start md:sticky md:top-2 md:block">
-                <PostsFilterSidebar
-                  filters={draftFilters}
-                  counts={platformCounts}
-                  onChange={updateFilters}
-                  onReset={() => updateFilters(defaultPostFilters)}
+                <FilterPanel
+                  sections={postFilterSections}
+                  date={{
+                    title: "Date",
+                    value: filters.date,
+                    options: postDateFilters,
+                    onChange: (value) => {
+                      const selected = postDateFilters.find((item) => item.value === value);
+                      if (selected) updateFilters({ ...filters, date: selected.value });
+                    },
+                  }}
+                  sort={{
+                    title: "Sort",
+                    value: filters.sort,
+                    options: [
+                      { value: "newest", label: "Newest first" },
+                      { value: "oldest", label: "Oldest first" },
+                    ],
+                    onChange: (value) => {
+                      if (value === "newest" || value === "oldest") {
+                        updateFilters({ ...filters, sort: value });
+                      }
+                    },
+                  }}
+                  defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(defaultPostFiltersForDisplay) ? "Default filter" : "Modified"}
                   onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
                   onResetToDefault={() => updateFilters(filterDefaults.defaultFilters)}
-                  defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
                   savingDefault={filterDefaults.saving}
                   defaultError={filterDefaults.error}
-                />
+                >
+                  {filters.platform === "tiktok" && (
+                    <div className="text-[11px]"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
+                  )}
+                </FilterPanel>
               </aside>
               <section className="min-w-0">
             {cacheError && (
@@ -815,25 +930,44 @@ export default function PostsClient({
                   aria-label="Post filters"
                   className="filter-drawer fixed inset-y-0 left-0 z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
                 >
-                  <PostsFilterSidebar
-                    mobile
-                    filters={draftFilters}
-                    counts={platformCounts}
-                    onChange={updateFilters}
-                    onClose={() => setFilterDrawerOpen(false)}
-                    onReset={() => {
-                      updateFilters(defaultPostFilters);
-                      setFilterDrawerOpen(false);
+                  <FilterPanel
+                    sections={postFilterSections}
+                    date={{
+                      title: "Date",
+                      value: filters.date,
+                      options: postDateFilters,
+                      onChange: (value) => {
+                        const selected = postDateFilters.find((item) => item.value === value);
+                        if (selected) updateFilters({ ...filters, date: selected.value });
+                      },
                     }}
+                    sort={{
+                      title: "Sort",
+                      value: filters.sort,
+                      options: [
+                        { value: "newest", label: "Newest first" },
+                        { value: "oldest", label: "Oldest first" },
+                      ],
+                      onChange: (value) => {
+                        if (value === "newest" || value === "oldest") {
+                          updateFilters({ ...filters, sort: value });
+                        }
+                      },
+                    }}
+                    defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(defaultPostFiltersForDisplay) ? "Default filter" : "Modified"}
+                    onClose={() => setFilterDrawerOpen(false)}
                     onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
                     onResetToDefault={() => {
                       updateFilters(filterDefaults.defaultFilters);
                       setFilterDrawerOpen(false);
                     }}
-                    defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
                     savingDefault={filterDefaults.saving}
                     defaultError={filterDefaults.error}
-                  />
+                  >
+                    {filters.platform === "tiktok" && (
+                      <div className="text-[11px]"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
+                    )}
+                  </FilterPanel>
                 </aside>
               </>
             )}
@@ -867,168 +1001,5 @@ export default function PostsClient({
         />
       )}
     </main>
-  );
-}
-
-function PostsFilterSidebar({
-  filters,
-  counts,
-  onChange,
-  onReset,
-  onSaveAsDefault,
-  onResetToDefault,
-  defaultLabel,
-  savingDefault,
-  defaultError,
-  onClose,
-  mobile = false,
-}: {
-  filters: PostFilters;
-  counts: Record<PlatformFilter, number>;
-  onChange: (filters: PostFilters) => void;
-  onReset: () => void;
-  onSaveAsDefault: () => void;
-  onResetToDefault: () => void;
-  defaultLabel: string;
-  savingDefault: boolean;
-  defaultError: string;
-  onClose?: () => void;
-  mobile?: boolean;
-}) {
-  const platformLabels = new Map(platformFilters.map((item) => [item.value, item.label]));
-
-  return (
-    <div className="app-card p-3">
-      <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
-        <h2 className="text-sm font-bold text-[var(--foreground)]">Filters</h2>
-        {mobile && (
-          <button type="button" onClick={onClose} aria-label="Close filters" className="rounded-full p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)]">
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-
-      <FilterChoices
-        title="Platform"
-        selected={filters.platform}
-        options={platformFilters.map((item) => ({
-          value: item.value,
-          label: platformLabels.get(item.value) ?? item.label,
-          count: counts[item.value],
-        }))}
-        onChange={(platform) => onChange({ ...filters, platform })}
-      />
-      {filters.platform === "tiktok" && (
-        <div className="mb-3"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
-      )}
-      <FilterChoices
-        title="Type"
-        selected={filters.type}
-        options={[
-          { value: "all", label: "All types" },
-          { value: "video", label: "Video" },
-          { value: "image", label: "Image" },
-          { value: "text", label: "Text" },
-        ]}
-        onChange={(type) => onChange({ ...filters, type })}
-      />
-      <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
-        Date
-        <select
-          value={filters.date}
-          onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
-          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
-        >
-          {postDateFilters.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-        </select>
-      </label>
-      <label className="mb-4 block text-xs font-semibold text-[var(--muted)]">
-        Sort
-        <select
-          value={filters.sort}
-          onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
-          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
-        >
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
-        </select>
-      </label>
-      <label className="mb-4 flex items-start gap-2 text-sm text-[var(--foreground)]">
-        <input
-          type="checkbox"
-          checked={filters.platform !== "tiktok" && filters.unreadCommentsOnly}
-          onChange={(event) => onChange({ ...filters, unreadCommentsOnly: event.target.checked })}
-          disabled={filters.platform === "tiktok"}
-          className="mt-0.5 accent-emerald-700"
-        />
-        <span>Unread comments only</span>
-      </label>
-      <div className="mb-3 rounded-lg border border-[var(--border)] p-2.5">
-        <p className="mb-2 text-[11px] font-semibold text-[var(--muted)]">{defaultLabel}</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={savingDefault}
-            onClick={onSaveAsDefault}
-            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold disabled:opacity-50"
-          >
-            {savingDefault ? "Saving..." : "Save as default"}
-          </button>
-          <button
-            type="button"
-            onClick={onResetToDefault}
-            className="rounded-lg border border-[var(--border)] px-2 py-2 text-xs font-semibold"
-          >
-            Reset to default
-          </button>
-        </div>
-        {defaultError === getNoticeById("settings-device-only").message ? (
-          <div role="status" className="mt-2"><NoticeInfo noticeId="settings-device-only" /></div>
-        ) : defaultError ? (
-          <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>
-        ) : null}
-      </div>
-      <div className="flex gap-2 border-t border-[var(--border)] pt-3">
-        <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
-          Reset
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function FilterChoices<T extends string>({
-  title,
-  selected,
-  options,
-  onChange,
-}: {
-  title: string;
-  selected: T;
-  options: Array<{ value: T; label: string; count?: number }>;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <fieldset className="mb-3">
-      <legend className="mb-1 text-xs font-semibold text-[var(--muted)]">{title}</legend>
-      <div className="space-y-0.5">
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => onChange(option.value)}
-            aria-pressed={selected === option.value}
-            className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm ${selected === option.value ? "bg-emerald-700 font-semibold text-white" : "text-[var(--foreground)] hover:bg-[var(--surface-muted)]"}`}
-          >
-            <span className="truncate">{option.label}</span>
-            {option.count !== undefined && (
-              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${selected === option.value ? "bg-white/15" : "bg-[var(--surface-muted)] text-[var(--muted)]"}`}>
-                {option.count}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-    </fieldset>
   );
 }
