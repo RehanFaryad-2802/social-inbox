@@ -957,11 +957,11 @@ export default function InboxPage() {
     sortOrder !== "newest",
   ].filter(Boolean).length;
 
-  function updateFilters(
+  const updateFilters = useCallback((
     filters: InboxFilters,
     autoSelectType = true,
     platformWasSelected = false,
-  ) {
+  ) => {
     const platformChanged = filters.platform !== platformFilter;
     const nextFilters = autoSelectType &&
       (platformChanged || platformWasSelected) &&
@@ -983,11 +983,34 @@ export default function InboxPage() {
     setSelectedConversationKey(null);
     setOpenedUnreadThreadKey(null);
     setSelectedMessageKey("");
-  }
+  }, [platformFilter]);
 
   function selectPlatformFilter(platform: PlatformFilter) {
     updateFilters({ ...draftFilters, platform }, true, true);
   }
+
+  const connectedInboxPlatforms = useMemo(
+    () => data?.platformStatuses
+      ? (Object.entries(data.platformStatuses) as Array<[PlatformName, { status: ConnectionStatus }]>)
+          .filter(([, connection]) =>
+            connection.status === "connected" || connection.status === "token_expired",
+          )
+          .map(([platform]) => platform)
+      : data?.connected ?? [],
+    [data?.connected, data?.platformStatuses],
+  );
+  const availableInboxPlatforms = platformFilters.filter(
+    (platform) => platform === "all" || connectedInboxPlatforms.includes(platform),
+  );
+
+  useEffect(() => {
+    if (
+      !data ||
+      draftFilters.platform === "all" ||
+      connectedInboxPlatforms.includes(draftFilters.platform)
+    ) return;
+    updateFilters({ ...draftFilters, platform: "all" }, false);
+  }, [connectedInboxPlatforms, data, draftFilters, updateFilters]);
 
   function resetToDefault() {
     updateFilters(filterDefaults.defaultFilters, false);
@@ -998,13 +1021,13 @@ export default function InboxPage() {
     {
       title: "Platform",
       value: draftFilters.platform,
-      options: platformFilters.map((platform) => ({
+      options: availableInboxPlatforms.map((platform) => ({
         value: platform,
         label: formatFilterLabel(platform, "Platform"),
         count: platformCounts[platform],
       })),
       onChange: (value) => {
-        const selected = platformFilters.find((platform) => platform === value);
+        const selected = availableInboxPlatforms.find((platform) => platform === value);
         if (selected) selectPlatformFilter(selected);
       },
     },

@@ -437,17 +437,20 @@ export default function PostsClient({
     ).length,
     [comments, filters.platform, posts],
   );
+  const availablePostPlatforms = platformFilters.filter(
+    (item) => item.value === "all" || connected.includes(item.value),
+  );
   const postFilterSections: FilterPanelSection[] = [
     {
       title: "Platform",
       value: filters.platform,
-      options: platformFilters.map((item) => ({
+      options: availablePostPlatforms.map((item) => ({
         value: item.value,
         label: item.label,
         count: platformCounts[item.value],
       })),
       onChange: (value) => {
-        const selected = platformFilters.find((item) => item.value === value);
+        const selected = availablePostPlatforms.find((item) => item.value === value);
         if (selected) updateFilters({ ...filters, platform: selected.value });
       },
     },
@@ -496,11 +499,15 @@ export default function PostsClient({
     filters.sort !== "newest",
     filters.unreadCommentsOnly && filters.platform !== "tiktok",
   ].filter(Boolean).length;
-  function updateFilters(nextFilters: PostFilters) {
+  const updateFilters = useCallback((nextFilters: PostFilters) => {
     const normalized = normalizePostFilters(nextFilters);
     setFilters(normalized);
     setDraftFilters(normalized);
-  }
+  }, []);
+  useEffect(() => {
+    if (!hasLoadedPosts || filters.platform === "all" || connected.includes(filters.platform)) return;
+    updateFilters({ ...filters, platform: "all" });
+  }, [connected, filters, hasLoadedPosts, updateFilters]);
 
   const postRows = useMemo(() => {
     const rows: SocialPost[][] = [];

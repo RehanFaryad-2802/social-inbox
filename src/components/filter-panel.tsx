@@ -22,7 +22,7 @@ export type FilterPanelSection = {
 export type FilterPanelDropdown = {
   title: string;
   value: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
+  options: ReadonlyArray<FilterPanelOption>;
   onChange: (value: string) => void;
 };
 
@@ -66,40 +66,7 @@ export default function FilterPanel({
       </header>
 
       {sections.map((section) => (
-        <section
-          key={section.title}
-          className="min-w-0 rounded-md border border-[var(--border)] bg-[var(--surface)] p-1.5"
-        >
-          <h3 className="mb-1.5 border-b border-[var(--border)] pb-1 text-[10px] font-bold uppercase tracking-wide text-[var(--muted)]">
-            {section.title}
-          </h3>
-          <div className="flex flex-wrap gap-1">
-            {section.options.map((option) => {
-              const selected = section.value === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  disabled={option.disabled}
-                  onClick={() => section.onChange(option.value)}
-                  aria-pressed={selected}
-                  className={`inline-flex h-[30px] items-center gap-1 rounded-full border px-2 text-[13px] leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-not-allowed disabled:opacity-45 ${
-                    selected
-                      ? "border-[var(--filter-selected-background)] bg-[var(--filter-selected-background)] text-[var(--filter-selected-foreground)]"
-                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
-                  }`}
-                >
-                  <span>{option.label}</span>
-                  {option.count !== undefined && (
-                    <span className={selected ? "opacity-75" : "text-[var(--muted)]"}>
-                      {option.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        <DropdownCard key={section.title} {...section} />
       ))}
 
       {children}
@@ -150,7 +117,9 @@ function DropdownCard({ title, value, options, onChange }: FilterPanelDropdown) 
         className="h-[30px] w-full min-w-0 rounded border border-[var(--border)] bg-[var(--surface)] px-1 text-[13px] font-normal text-[var(--foreground)]"
       >
         {options.map((option) => (
-          <option key={option.value} value={option.value}>{option.label}</option>
+          <option key={option.value} value={option.value} disabled={option.disabled}>
+            {option.label}{option.count === undefined ? "" : ` (${option.count})`}
+          </option>
         ))}
       </select>
     </label>
