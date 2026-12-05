@@ -79,13 +79,13 @@ function isMe(message: GmailMessageResource, accountEmail: string) {
   );
 }
 
-function decodeBody(payload: GmailMessageResource["payload"]): string {
+function decodeBody(payload: GmailMessageResource["payload"], mimeType: string): string {
   if (!payload) return "";
-  if (payload.mimeType === "text/plain" && payload.body?.data) {
+  if (payload.mimeType === mimeType && payload.body?.data) {
     return Buffer.from(payload.body.data, "base64url").toString("utf8").trim();
   }
   for (const part of payload.parts ?? []) {
-    const body = decodeBody(part);
+    const body = decodeBody(part, mimeType);
     if (body) return body;
   }
   return "";
@@ -219,6 +219,9 @@ export const gmail: PlatformAdapter = {
         .find((message) => !isMe(message, accountEmail));
       const participantMessage = latestIncoming ?? threadMessages[threadMessages.length - 1];
       const participant = parseAddress(getHeader(participantMessage, "From"));
+      const replyToAddress = parseAddress(
+        getHeader(participantMessage, "Reply-To") || getHeader(participantMessage, "From"),
+      )?.email;
 
       const latestMessage = threadMessages[threadMessages.length - 1];
       const subject = decodeHeader(getHeader(participantMessage, "Subject") ||
@@ -227,11 +230,15 @@ export const gmail: PlatformAdapter = {
 
       const replies: InboxReply[] = threadMessages.map((message) => {
         const from = parseAddress(getHeader(message, "From"));
+        const text = decodeBody(message.payload, "text/plain") || message.snippet || "";
         return {
           id: message.id,
           senderName: isMe(message, accountEmail) ? "You" : from?.name || "Gmail user",
+          senderEmail: from?.email,
           senderPhoto: "",
-          text: decodeBody(message.payload) || message.snippet || "",
+          text,
+          snippet: message.snippet || text,
+          htmlBody: decodeBody(message.payload, "text/html") || undefined,
           time: messageTime(message),
           isMe: isMe(message, accountEmail),
         };
@@ -242,10 +249,12 @@ export const gmail: PlatformAdapter = {
         platform: "gmail",
         type: "dm",
         senderName: participant?.name || "Gmail user",
+        senderEmail: participant?.email,
         senderPhoto: "",
         text: snippet,
         subject,
         snippet,
+        replyToAddress,
         time: messageTime(latestMessage),
         link: `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(thread.id)}`,
         isRead: !threadMessages.some((message) => message.labelIds?.includes("UNREAD")),
@@ -316,6 +325,18 @@ export const gmail: PlatformAdapter = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ removeLabelIds: ["UNREAD"] }),
+      },
+    );
+  },
+
+  async markUnread(context: AccountContext, threadId: string) {
+    await gmailRequest(
+      `users/me/threads/${encodeURIComponent(threadId)}/modify`,
+      context,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addLabelIds: ["UNREAD"] }),
       },
     );
   },

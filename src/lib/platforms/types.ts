@@ -5,8 +5,11 @@ export type MessageType = "comment" | "dm";
 export type InboxReply = {
   id: string;
   senderName: string;
+  senderEmail?: string;
   senderPhoto: string;
   text: string;
+  snippet?: string;
+  htmlBody?: string;
   time: string;
   isMe: boolean;
 };
@@ -16,10 +19,12 @@ export type InboxMessage = {
   platform: PlatformName;
   type: MessageType;
   senderName: string;
+  senderEmail?: string;
   senderPhoto: string;
   text: string;
   subject?: string;
   snippet?: string;
+  replyToAddress?: string;
   time: string;
   link: string;
   postId?: string;
@@ -85,6 +90,7 @@ export type PlatformAdapter = {
   fetchDirectMessages?(context: AccountContext): Promise<InboxMessage[]>;
   reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply | void>;
   markRead?(context: AccountContext, threadId: string): Promise<void>;
+  markUnread?(context: AccountContext, threadId: string): Promise<void>;
   performCommentAction?(
     context: AccountContext,
     message: InboxMessage,

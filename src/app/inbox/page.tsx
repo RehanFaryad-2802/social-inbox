@@ -32,6 +32,7 @@ import Avatar from "@/components/avatar";
 import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
 import ConversationRow from "@/components/conversation-row";
+import { GmailThreadRow, GmailThreadView } from "@/components/gmail-mail-view";
 import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
 import NoticeInfo from "@/components/notice-info";
@@ -66,11 +67,11 @@ type InboxResponse = {
 type SavedReply = { id: string; text: string };
 type MessageAction = "hide" | "delete" | "like";
 
-type PlatformFilter = "all" | Exclude<PlatformName, "tiktok">;
+type PlatformFilter = "all" | PlatformName;
 type TypeFilter = "all" | "comment" | "dm";
 type ReadFilter = "all" | "unread";
 type StatusFilter = "inbox" | "starred" | "done";
-type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
+type StateAction = "read" | "unread" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
 type InboxFilters = SavedInboxFilters;
@@ -85,7 +86,7 @@ type InboxRow =
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
   | { kind: "conversation"; key: string; time: number; conversation: DmConversation };
 
-const platformFilters: PlatformFilter[] = ["all", "youtube", "facebook", "instagram", "gmail"];
+const platformFilters: PlatformFilter[] = ["all", "youtube", "facebook", "instagram", "gmail", "tiktok"];
 const readFilters: ReadFilter[] = ["all", "unread"];
 const statusFilters: StatusFilter[] = ["inbox", "starred", "done"];
 const dateFilters: Array<{ value: DateFilter; label: string }> = [
@@ -140,9 +141,25 @@ function groupDirectMessages(messages: InboxMessage[]): DmConversation[] {
 
 function conversationSearchMatches(conversation: DmConversation, query: string) {
   return (
-    conversation.senderName.toLocaleLowerCase().includes(query) ||
+    `${conversation.senderName} ${conversation.latestMessage.senderEmail ?? ""}`
+      .toLocaleLowerCase()
+      .includes(query) ||
     conversation.messages.some((message) =>
-      `${message.subject ?? ""} ${message.text}`.toLocaleLowerCase().includes(query),
+      [
+        message.subject ?? "",
+        message.snippet ?? "",
+        message.text,
+        message.senderEmail ?? "",
+        ...(message.replies ?? []).flatMap((reply) => [
+          reply.senderName,
+          reply.senderEmail ?? "",
+          reply.snippet ?? "",
+          reply.text,
+        ]),
+      ]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(query),
     )
   );
 }
@@ -190,7 +207,7 @@ export default function InboxPage() {
         const parsed = JSON.parse(saved) as Partial<InboxFilters>;
         const restored: InboxFilters = {
           platform: platformFilters.includes(parsed.platform as PlatformFilter) ? parsed.platform as PlatformFilter : "all",
-          type: parsed.type === "comment" ? "comment" : "dm",
+          type: parsed.type === "comment" || parsed.type === "all" ? parsed.type : "dm",
           read: parsed.read === "unread" ? "unread" : "all",
           status: statusFilters.includes(parsed.status as StatusFilter) ? parsed.status as StatusFilter : "inbox",
           date: dateFilters.some((item) => item.value === parsed.date) ? parsed.date as DateFilter : "all",
@@ -269,7 +286,9 @@ export default function InboxPage() {
     );
     const unreadDelta = action === "read"
       ? messages.filter(isUnreadMessage).length
-      : 0;
+      : action === "unread"
+        ? -messages.filter((message) => !isUnreadMessage(message)).length
+        : 0;
     setData((current) =>
       current && {
         ...current,
@@ -785,6 +804,7 @@ export default function InboxPage() {
       allMessages.filter((message) => message.type === "comment" && message.platform === "instagram").length +
       allConversations.filter((conversation) => conversation.platform === "instagram").length,
     gmail: allConversations.filter((conversation) => conversation.platform === "gmail").length,
+    tiktok: allMessages.filter((message) => message.platform === "tiktok").length,
   }), [allConversations, allMessages]);
   const readCounts = useMemo(() => ({
     all: platformComments.length + platformConversations.length,
@@ -808,6 +828,21 @@ export default function InboxPage() {
     comment: platformComments.length,
     dm: platformConversations.length,
   }), [platformComments.length, platformConversations.length]);
+  const noItemsForSelectedType =
+    platformFilter !== "all" &&
+    (typeFilter === "dm"
+      ? platformConversations.length === 0
+      : typeFilter === "comment"
+        ? platformComments.length === 0
+        : platformConversations.length + platformComments.length === 0);
+  const selectedPlatformLabel = formatFilterLabel(platformFilter, "Platform");
+  const emptyStateTitle = noItemsForSelectedType
+    ? `No ${typeFilter === "dm" ? "DMs" : typeFilter === "comment" ? "comments" : "messages"} for ${selectedPlatformLabel}.`
+    : typeFilter === "dm"
+      ? "No conversations here"
+      : typeFilter === "comment"
+        ? "No comments here yet"
+        : "No messages here yet";
   const calculatedUnreadCount = useMemo(
     () =>
       allMessages.filter((message) => message.type === "comment" && isUnreadMessage(message)).length +
@@ -833,26 +868,90 @@ export default function InboxPage() {
     sortOrder !== "newest",
   ].filter(Boolean).length;
 
-  function updateFilters(filters: InboxFilters) {
-    setDraftFilters(filters);
-    setPlatformFilter(filters.platform);
-    setTypeFilter(filters.type);
-    setReadFilter(filters.read);
-    setStatusFilter(filters.status);
-    setDateFilter(filters.date);
-    setSortOrder(filters.sort);
+  function updateFilters(
+    filters: InboxFilters,
+    autoSelectType = true,
+    platformWasSelected = false,
+  ) {
+    const platformChanged = filters.platform !== platformFilter;
+    const nextFilters = autoSelectType &&
+      (platformChanged || platformWasSelected) &&
+      filters.platform !== "all"
+      ? {
+          ...filters,
+          type: filters.platform === "youtube" || filters.platform === "tiktok"
+            ? "comment" as const
+            : "dm" as const,
+        }
+      : filters;
+    setDraftFilters(nextFilters);
+    setPlatformFilter(nextFilters.platform);
+    setTypeFilter(nextFilters.type);
+    setReadFilter(nextFilters.read);
+    setStatusFilter(nextFilters.status);
+    setDateFilter(nextFilters.date);
+    setSortOrder(nextFilters.sort);
     setSelectedConversationKey(null);
     setSelectedMessageKey("");
   }
 
+  function selectPlatformFilter(platform: PlatformFilter) {
+    updateFilters({ ...draftFilters, platform }, true, true);
+  }
+
   function resetFilters() {
-    updateFilters(defaultInboxFilters);
+    updateFilters(defaultInboxFilters, false);
     setSidebarOpen(false);
   }
 
   function resetToDefault() {
-    updateFilters(filterDefaults.defaultFilters);
+    updateFilters(filterDefaults.defaultFilters, false);
     setSidebarOpen(false);
+  }
+
+  function renderConversationDetail(conversation: DmConversation) {
+    const shared = {
+      conversation,
+      replyText: replyText[conversation.key] ?? "",
+      isSending: replying[conversation.key] ?? false,
+      replyStatus: replyStatus[conversation.key] ?? "",
+      stateError: stateActionError,
+      onBack: () => setSelectedConversationKey(null),
+      onReplyTextChange: (text: string) => {
+        setReplyText((current) => ({ ...current, [conversation.key]: text }));
+        setReplyStatus((current) => ({ ...current, [conversation.key]: "" }));
+      },
+      onSend: () => void sendReply(
+        conversation.latestMessage,
+        conversation.key,
+        conversation,
+      ),
+      onToggleStar: () => void updateConversationState(
+        conversation,
+        conversation.isStarred ? "unstar" : "star",
+      ),
+      onToggleDone: () => void updateConversationState(
+        conversation,
+        conversation.isDone ? "undone" : "done",
+      ),
+    };
+
+    return conversation.platform === "gmail" ? (
+      <GmailThreadView
+        key={conversation.key}
+        {...shared}
+        onMarkUnread={() => void updateConversationState(conversation, "unread")}
+      />
+    ) : (
+      <ConversationChat
+        {...shared}
+        savedReplies={savedReplies}
+        currentTime={currentTime}
+        visibleCount={conversation.messages.length}
+        hasOlder={Boolean(conversationCursors[conversation.key])}
+        onLoadOlder={() => void loadOlderConversation(conversation)}
+      />
+    );
   }
 
   useEffect(() => {
@@ -1095,6 +1194,7 @@ export default function InboxPage() {
               statusCounts={statusCounts}
               readCounts={readCounts}
               onChange={updateFilters}
+              onPlatformSelect={selectPlatformFilter}
               onReset={resetFilters}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
@@ -1105,7 +1205,10 @@ export default function InboxPage() {
           </aside>
 
           <section className="min-w-0">
-            {!loading && data?.connected.length === 0 && allMessages.length === 0 ? (
+            {platformFilter === "tiktok" && (
+              <div className="mb-3"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
+            )}
+            {!loading && platformFilter === "all" && data?.connected.length === 0 && allMessages.length === 0 ? (
               <ConnectAccountsEmptyState destination="inbox" />
             ) : typeFilter === "dm" ? (
               <div className="grid gap-3 md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
@@ -1121,8 +1224,8 @@ export default function InboxPage() {
                       type="search"
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
-                      placeholder="Search conversations..."
-                      aria-label="Search conversations"
+                      placeholder={platformFilter === "gmail" ? "Search sender, subject or snippet..." : "Search conversations..."}
+                      aria-label={platformFilter === "gmail" ? "Search Gmail sender, subject or snippet" : "Search conversations"}
                       className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
                     />
                   </label>
@@ -1133,7 +1236,21 @@ export default function InboxPage() {
                       ))}
                     </div>
                   )}
-                  {filteredConversations.map((conversation) => (
+                  {filteredConversations.map((conversation) => conversation.platform === "gmail" ? (
+                    <GmailThreadRow
+                      key={conversation.key}
+                      conversation={conversation}
+                      onOpen={() => void openConversation(conversation)}
+                      onToggleStar={() => void updateConversationState(
+                        conversation,
+                        conversation.isStarred ? "unstar" : "star",
+                      )}
+                      onToggleDone={() => void updateConversationState(
+                        conversation,
+                        conversation.isDone ? "undone" : "done",
+                      )}
+                    />
+                  ) : (
                     <ConversationRow
                       key={conversation.key}
                       conversation={conversation}
@@ -1150,51 +1267,26 @@ export default function InboxPage() {
                   ))}
                   {!loading && filteredConversations.length === 0 && (
                     <div className="rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center">
-                      <p className="text-sm font-semibold text-slate-700">No conversations here</p>
-                      <p className="mt-1 text-sm text-slate-500">Try another filter or connect a messaging account.</p>
+                      <p className="text-sm font-semibold text-slate-700">{emptyStateTitle}</p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {noItemsForSelectedType
+                          ? "Try another message type or platform filter."
+                          : "Try another filter or connect a messaging account."}
+                      </p>
                       <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                         Manage connections
                       </Link>
                     </div>
                   )}
                 </section>
-                {activeConversation ? (
-                  <ConversationChat
-                    conversation={activeConversation}
-                    savedReplies={savedReplies}
-                    replyText={replyText[activeConversation.key] ?? ""}
-                    isSending={replying[activeConversation.key] ?? false}
-                    replyStatus={replyStatus[activeConversation.key] ?? ""}
-                    stateError={stateActionError}
-                    currentTime={currentTime}
-                    visibleCount={activeConversation.messages.length}
-                    hasOlder={Boolean(conversationCursors[activeConversation.key])}
-                    onLoadOlder={() => void loadOlderConversation(activeConversation)}
-                    onBack={() => setSelectedConversationKey(null)}
-                    onReplyTextChange={(text) => {
-                      setReplyText((current) => ({ ...current, [activeConversation.key]: text }));
-                      setReplyStatus((current) => ({ ...current, [activeConversation.key]: "" }));
-                    }}
-                    onSend={() => void sendReply(
-                      activeConversation.latestMessage,
-                      activeConversation.key,
-                      activeConversation,
-                    )}
-                    onToggleStar={() => void updateConversationState(
-                      activeConversation,
-                      activeConversation.isStarred ? "unstar" : "star",
-                    )}
-                    onToggleDone={() => void updateConversationState(
-                      activeConversation,
-                      activeConversation.isDone ? "undone" : "done",
-                    )}
-                  />
-                ) : (
+                {activeConversation ? renderConversationDetail(activeConversation) : (
                   <div className="hidden min-h-[560px] place-items-center rounded-xl border border-slate-200 bg-white text-sm text-slate-500 md:grid">
-                    Choose a conversation to open the chat.
+                    Choose a conversation to open it.
                   </div>
                 )}
               </div>
+            ) : activeConversation ? (
+              renderConversationDetail(activeConversation)
             ) : (
               <>
             <div className="mb-3 grid grid-cols-3 gap-3">
@@ -1209,8 +1301,8 @@ export default function InboxPage() {
                 type="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search by name or message..."
-                aria-label="Search inbox by name or message"
+                placeholder={platformFilter === "gmail" ? "Search sender, subject or snippet..." : "Search by name or message..."}
+                aria-label={platformFilter === "gmail" ? "Search Gmail sender, subject or snippet" : "Search inbox by name or message"}
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
               />
             </label>
@@ -1275,18 +1367,33 @@ export default function InboxPage() {
                       className="pb-4"
                       style={virtualStyle}
                     >
-                      <ConversationRow
-                        conversation={conversation}
-                        onOpen={() => void openConversation(conversation)}
-                        onToggleStar={() => void updateConversationState(
-                          conversation,
-                          conversation.isStarred ? "unstar" : "star",
-                        )}
-                        onToggleDone={() => void updateConversationState(
-                          conversation,
-                          conversation.isDone ? "undone" : "done",
-                        )}
-                      />
+                      {conversation.platform === "gmail" ? (
+                        <GmailThreadRow
+                          conversation={conversation}
+                          onOpen={() => void openConversation(conversation)}
+                          onToggleStar={() => void updateConversationState(
+                            conversation,
+                            conversation.isStarred ? "unstar" : "star",
+                          )}
+                          onToggleDone={() => void updateConversationState(
+                            conversation,
+                            conversation.isDone ? "undone" : "done",
+                          )}
+                        />
+                      ) : (
+                        <ConversationRow
+                          conversation={conversation}
+                          onOpen={() => void openConversation(conversation)}
+                          onToggleStar={() => void updateConversationState(
+                            conversation,
+                            conversation.isStarred ? "unstar" : "star",
+                          )}
+                          onToggleDone={() => void updateConversationState(
+                            conversation,
+                            conversation.isDone ? "undone" : "done",
+                          )}
+                        />
+                      )}
                     </div>
                   );
                 }
@@ -1635,8 +1742,12 @@ export default function InboxPage() {
               {!loading && rows.length === 0 && (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
                   <MessageCircle className="mx-auto h-8 w-8 text-slate-400" />
-                  <p className="mt-3 text-sm font-semibold text-slate-700">No comments here yet</p>
-                  <p className="mt-1 text-sm text-slate-500">Try another filter or connect an account with posts.</p>
+                  <p className="mt-3 text-sm font-semibold text-slate-700">{emptyStateTitle}</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {noItemsForSelectedType
+                      ? "Try another message type or platform filter."
+                      : "Try another filter or connect an account with posts."}
+                  </p>
                   <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                     Manage connections
                   </Link>
@@ -1685,6 +1796,7 @@ export default function InboxPage() {
               statusCounts={statusCounts}
               readCounts={readCounts}
               onChange={updateFilters}
+              onPlatformSelect={selectPlatformFilter}
               onReset={resetFilters}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
@@ -1712,6 +1824,7 @@ function InboxFilterSidebar({
   statusCounts,
   readCounts,
   onChange,
+  onPlatformSelect,
   onReset,
   onSaveAsDefault,
   onResetToDefault,
@@ -1727,6 +1840,7 @@ function InboxFilterSidebar({
   statusCounts: Record<StatusFilter, number>;
   readCounts: Record<ReadFilter, number>;
   onChange: (filters: InboxFilters) => void;
+  onPlatformSelect: (platform: PlatformFilter) => void;
   onReset: () => void;
   onSaveAsDefault: () => void;
   onResetToDefault: () => void;
@@ -1751,7 +1865,7 @@ function InboxFilterSidebar({
         filters={platformFilters}
         selected={filters.platform}
         counts={platformCounts}
-        onSelect={(platform) => onChange({ ...filters, platform })}
+        onSelect={onPlatformSelect}
       />
       <FilterGroup
         title="Type"

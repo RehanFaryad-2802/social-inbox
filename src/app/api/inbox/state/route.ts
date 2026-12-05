@@ -13,7 +13,7 @@ type MessageRef = {
   id: string;
 };
 
-type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
+type StateAction = "read" | "unread" | "star" | "unstar" | "done" | "undone" | "replied";
 
 const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "gmail"];
 
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   }
 
   const action = body.action ?? "read";
-  if (!["read", "star", "unstar", "done", "undone", "replied"].includes(action)) {
+  if (!["read", "unread", "star", "unstar", "done", "undone", "replied"].includes(action)) {
     return NextResponse.json({ error: "That inbox action is not supported." }, { status: 400 });
   }
   if (
@@ -51,7 +51,10 @@ export async function POST(request: Request) {
     body.items.length > 5000 ||
     !body.items.every(isMessageRef)
   ) {
-    return NextResponse.json({ error: "Choose valid inbox items to mark as read." }, { status: 400 });
+    return NextResponse.json(
+      { error: `Choose valid inbox items to mark as ${action === "unread" ? "unread" : "read"}.` },
+      { status: 400 },
+    );
   }
 
   const uniqueItems = [
@@ -95,6 +98,7 @@ export async function POST(request: Request) {
           is_replied: existing?.is_replied ?? false,
         };
         if (action === "read") state.is_read = true;
+        if (action === "unread") state.is_read = false;
         if (action === "star") state.is_starred = true;
         if (action === "unstar") state.is_starred = false;
         if (action === "done") state.is_done = true;
@@ -109,7 +113,7 @@ export async function POST(request: Request) {
         };
       });
 
-      if (platform === "gmail" && action === "read") {
+      if (platform === "gmail" && (action === "read" || action === "unread")) {
         let accountForFailure: Awaited<ReturnType<typeof getAccounts>>[number] | undefined;
         try {
           const accounts = await getAccounts(session.user.id, "gmail");
@@ -123,11 +127,14 @@ export async function POST(request: Request) {
             if (!account || !threadId) {
               throw new Error("The Gmail thread account could not be identified.");
             }
-            if (!adapters.gmail.markRead) {
+            const markStatus = action === "read"
+              ? adapters.gmail.markRead
+              : adapters.gmail.markUnread;
+            if (!markStatus) {
               throw new Error("Gmail read status is not available.");
             }
             accountForFailure = account;
-            await adapters.gmail.markRead(account, threadId);
+            await markStatus(account, threadId);
           }
         } catch (error) {
           if (
@@ -143,7 +150,11 @@ export async function POST(request: Request) {
             });
           }
           return NextResponse.json(
-            { error: error instanceof Error ? error.message : "Could not mark the Gmail thread as read." },
+            {
+              error: error instanceof Error
+                ? error.message
+                : `Could not mark the Gmail thread as ${action === "read" ? "read" : "unread"}.`,
+            },
             { status: 502 },
           );
         }
