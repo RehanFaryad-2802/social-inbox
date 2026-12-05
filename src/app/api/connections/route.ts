@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { deleteConnectedAccount } from "@/lib/connected-accounts";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import type { ConnectionStatus } from "@/lib/platforms/types";
 
 const connectionPlatforms = ["youtube", "facebook", "instagram"] as const;
 type ConnectionPlatform = (typeof connectionPlatforms)[number];
@@ -25,9 +26,24 @@ export async function GET() {
       try {
         const accounts = await getAccounts(userId, accountPlatform[platform]);
         const account = accounts[0];
+        const tokenExpired = Boolean(account) && (
+          account.metadata.tokenStatus === "expired" ||
+          (platform !== "youtube" &&
+            account.expiresAt !== undefined &&
+            account.expiresAt <= Math.floor(Date.now() / 1000))
+        );
+        const connectionStatus: ConnectionStatus = !account?.accessToken
+          ? "not_connected"
+          : tokenExpired
+            ? "token_expired"
+            : "connected";
         return {
           platform,
-          connected: Boolean(account),
+          connected: connectionStatus === "connected" || connectionStatus === "token_expired",
+          status: connectionStatus,
+          statusMessage: typeof account?.metadata.tokenErrorMessage === "string"
+            ? account.metadata.tokenErrorMessage
+            : undefined,
           accountName:
             typeof account?.metadata.accountName === "string"
               ? account.metadata.accountName
@@ -41,6 +57,7 @@ export async function GET() {
         return {
           platform,
           connected: false,
+          status: "unavailable" as const,
           accountName: "",
           error: error instanceof Error ? error.message : "Could not load this connection.",
         };

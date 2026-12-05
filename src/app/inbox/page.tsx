@@ -21,7 +21,12 @@ import {
   Star,
   X,
 } from "lucide-react";
-import type { InboxMessage, InboxReply, PlatformName } from "@/lib/platforms/types";
+import type {
+  ConnectionStatus,
+  InboxMessage,
+  InboxReply,
+  PlatformName,
+} from "@/lib/platforms/types";
 import AuthButtons from "@/components/auth-buttons";
 import Avatar from "@/components/avatar";
 import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
@@ -36,12 +41,15 @@ import { useFilterDefaults } from "@/lib/use-filter-defaults";
 type InboxResponse = {
   messages: InboxMessage[];
   connected: PlatformName[];
+  platformStatuses?: Record<PlatformName, { status: ConnectionStatus; message?: string }>;
   unreadCount?: number;
   nextCursor?: string | null;
   lastUpdated?: string;
   errors: Array<{
     platform: PlatformName;
     message: string;
+    status?: number;
+    code?: number;
     kind?: "notice";
     reconnect?: boolean;
   }>;
@@ -951,22 +959,30 @@ export default function InboxPage() {
           <div
             key={`${error.platform}-${error.kind || "error"}-${index}`}
             role="alert"
-            className={`mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 ${
-              error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
+            className={`mb-3 flex items-start gap-2 rounded-lg border ${
+              error.reconnect
+                ? "border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"
+                : `border-amber-200 bg-amber-50 text-amber-800 ${
+                    error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
+                  }`
             }`}
           >
-            {error.kind !== "notice" && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+            {(error.kind !== "notice" || error.reconnect) && (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
             <span>
-              <strong className={error.kind === "notice" ? "" : "capitalize"}>
-                {error.kind === "notice" ? "Notice" : error.platform}:
+              <strong className={error.kind === "notice" && !error.reconnect ? "" : "capitalize"}>
+                {error.kind === "notice" && !error.reconnect ? "Notice" : error.platform}:
               </strong>{" "}
-              {error.message}
+              {error.reconnect
+                ? `${error.message}${error.message.endsWith(".") ? "" : "."}`
+                : error.message}
               {error.reconnect && (
                 <Link
-                  href="/api/connect/google"
-                  className="ml-2 inline-flex font-semibold underline underline-offset-2"
+                  href={error.platform === "youtube" ? "/api/connect/google" : "/api/connect/facebook"}
+                  className="ml-2 inline-flex rounded-md border border-rose-300 px-2 py-1 font-semibold underline underline-offset-2"
                 >
-                  Reconnect YouTube
+                  Reconnect {error.platform}
                 </Link>
               )}
             </span>

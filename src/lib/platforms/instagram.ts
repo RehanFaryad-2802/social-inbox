@@ -6,6 +6,7 @@ import type {
   SocialPost,
   SocialPostsPage,
 } from "@/lib/platforms/types";
+import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
 
@@ -22,17 +23,14 @@ async function graphGet(
       { cache: "no-store" },
     );
   } catch (error) {
-    if (diagnostic) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message.replaceAll(accessToken, "[REDACTED]")
-          : "Network request failed.";
-      console.error(diagnostic.label, {
-        status: null,
-        errorMessage,
-        [`${diagnostic.kind}Count`]: 0,
-      });
-    }
+    const errorMessage =
+      error instanceof Error
+        ? error.message.replaceAll(accessToken, "[REDACTED]")
+        : "Network request failed.";
+    console.error(diagnostic?.label ?? "[instagram:graph] Request failed", {
+      status: null,
+      error: { message: errorMessage, code: null },
+    });
     throw new Error("Could not reach Instagram. Check the server connection and try again.");
   }
   const body = await response.text();
@@ -47,17 +45,28 @@ async function graphGet(
     typeof data.error?.message === "string"
       ? data.error.message.replaceAll(accessToken, "[REDACTED]")
       : parseError ?? (response.ok ? null : `Instagram returned HTTP ${response.status}.`);
-  if (diagnostic) {
-    const details = {
-      status: response.status,
-      errorMessage,
-      [`${diagnostic.kind}Count`]: Array.isArray(data.data) ? data.data.length : 0,
-    };
-    if (response.ok && !data.error && !parseError) console.info(diagnostic.label, details);
-    else console.error(diagnostic.label, details);
-  }
   if (!response.ok || data.error || parseError) {
-    throw new Error(errorMessage || "Instagram returned an account error.");
+    const graphErrorCode =
+      typeof data.error?.code === "number" ? data.error.code : null;
+    console.error(diagnostic?.label ?? "[instagram:graph] Request failed", {
+      status: response.status,
+      error: {
+        message: errorMessage || "Instagram returned an account error.",
+        code: graphErrorCode,
+      },
+    });
+    throw new MetaGraphApiError(
+      errorMessage || "Instagram returned an account error.",
+      response.status,
+      graphErrorCode,
+    );
+  }
+  if (diagnostic) {
+    console.info(diagnostic.label, {
+      status: response.status,
+      error: { message: null, code: null },
+      [`${diagnostic.kind}Count`]: Array.isArray(data.data) ? data.data.length : 0,
+    });
   }
   return data;
 }
@@ -244,29 +253,27 @@ export const instagram: PlatformAdapter = {
       if (!instagramAccount?.id) continue;
       hasInstagramAccount = true;
 
+      const query = new URLSearchParams({
+        platform: "instagram",
+        fields: "id,updated_time,participants,messages.limit(100){id,message,from,created_time,to}",
+        limit: "100",
+      });
       const conversations = await graphGet(
-        `${page.id}/conversations?platform=instagram&fields=id,updated_time,participants&limit=100`,
+        `${page.id}/conversations?${query.toString()}`,
         pageToken,
         { label: "[instagram:inbox] Page conversations", kind: "conversations" },
       );
 
       let pageMessageCount = 0;
-      for (const [conversationIndex, conversation] of (conversations.data ?? []).entries()) {
+      for (const conversation of conversations.data ?? []) {
         const participants = conversation.participants?.data ?? [];
         const customer = participants.find(
           (participant: { id?: string }) =>
             participant.id !== instagramAccount.id && participant.id !== page.id,
         );
-        const messageResult = await graphGet(
-          `${conversation.id}/messages?fields=id,message,created_time,from,to&limit=100`,
-          pageToken,
-          {
-            label: `[instagram:inbox] Conversation ${conversationIndex + 1} messages`,
-            kind: "messages",
-          },
-        );
-        pageMessageCount += messageResult.data?.length ?? 0;
-        for (const dm of messageResult.data ?? []) {
+        const conversationMessages = conversation.messages?.data ?? [];
+        pageMessageCount += conversationMessages.length;
+        for (const dm of conversationMessages) {
           const senderId = dm.from?.id;
           const fromBusiness = senderId === instagramAccount.id;
           const recipients = Array.isArray(dm.to?.data)

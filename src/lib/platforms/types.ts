@@ -1,4 +1,5 @@
 export type PlatformName = "youtube" | "facebook" | "instagram";
+export type ConnectionStatus = "connected" | "token_expired" | "not_connected" | "unavailable";
 export type MessageType = "comment" | "dm";
 
 export type InboxReply = {

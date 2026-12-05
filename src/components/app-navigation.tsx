@@ -244,15 +244,15 @@ export default function AppNavigation() {
                 aria-label={showUnreadBadge ? `Inbox, ${inboxUnreadCount} unread messages` : label}
                 className={`flex min-w-24 flex-col items-center justify-center gap-1 rounded-xl px-5 py-1 text-xs font-semibold ${active ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)] hover:text-[var(--foreground)]"}`}
               >
-                <Icon className="h-5 w-5" aria-hidden="true" />
-                <span className="flex items-center gap-1">
-                  {label}
+                <span className="relative inline-flex">
+                  <Icon className="h-5 w-5" aria-hidden="true" />
                   {showUnreadBadge && (
-                    <span className="inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">
+                    <span className="absolute -right-2 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">
                       {inboxUnreadCount > 99 ? "99+" : inboxUnreadCount}
                     </span>
                   )}
                 </span>
+                <span>{label}</span>
               </Link>
             );
           })}

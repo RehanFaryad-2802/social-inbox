@@ -83,6 +83,42 @@ export async function updateConnectedAccessToken(input: {
   if (!data) throw new Error(`The connected ${input.platform} account could not be found.`);
 }
 
+export async function markConnectedAccountExpired(input: {
+  userId: string;
+  platform: SaveAccountInput["platform"];
+  providerAccountId: string;
+  message: string;
+}) {
+  const supabase = getSupabaseAdmin();
+  const { data: account, error: lookupError } = await supabase
+    .from("connected_accounts")
+    .select("metadata")
+    .eq("user_id", input.userId)
+    .eq("platform", input.platform)
+    .eq("provider_account_id", input.providerAccountId)
+    .maybeSingle();
+  if (lookupError) throw new Error(`Could not load the expired ${input.platform} account: ${lookupError.message}`);
+  if (!account) throw new Error(`The expired ${input.platform} account could not be found.`);
+
+  const metadata =
+    account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
+      ? account.metadata as Record<string, unknown>
+      : {};
+  const { error } = await supabase
+    .from("connected_accounts")
+    .update({
+      metadata: {
+        ...metadata,
+        tokenStatus: "expired",
+        tokenErrorMessage: input.message,
+      },
+    })
+    .eq("user_id", input.userId)
+    .eq("platform", input.platform)
+    .eq("provider_account_id", input.providerAccountId);
+  if (error) throw new Error(`Could not mark the ${input.platform} token as expired: ${error.message}`);
+}
+
 export async function deleteConnectedAccount(
   userId: string,
   platform: SaveAccountInput["platform"],

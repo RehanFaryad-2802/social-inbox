@@ -14,7 +14,14 @@ import {
 import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
 import SectionPageHeader from "@/components/section-page-header";
+import type { ConnectionStatus, PlatformName } from "@/lib/platforms/types";
 
+type ConnectionSummary = {
+  platform: PlatformName;
+  status: ConnectionStatus;
+  statusMessage?: string;
+  error?: string;
+};
 type SettingsResponse = {
   settings: AppSettings;
   cacheStats: { items: number; bytes: number };
@@ -36,6 +43,9 @@ export default function SettingsPage() {
   const [clearing, setClearing] = useState(false);
   const [storageAvailable, setStorageAvailable] = useState(true);
   const [localOnly, setLocalOnly] = useState(false);
+  const [connections, setConnections] = useState<ConnectionSummary[]>([]);
+  const [connectionsError, setConnectionsError] = useState("");
+  const [connectionsLoaded, setConnectionsLoaded] = useState(false);
   const userId = session?.user?.id;
 
   async function loadSettings() {
@@ -131,6 +141,33 @@ export default function SettingsPage() {
       active = false;
     };
   }, [setTheme, status, userId]);
+
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    let active = true;
+    void fetch("/api/connections", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as {
+          connections: ConnectionSummary[];
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error || "Could not load connections.");
+        if (active) {
+          setConnections(result.connections);
+          setConnectionsError("");
+          setConnectionsLoaded(true);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setConnectionsError(cause instanceof Error ? cause.message : "Could not load connections.");
+          setConnectionsLoaded(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [status]);
 
   useEffect(() => {
     const onSettingsSynced = (event: Event) => {
@@ -426,6 +463,28 @@ export default function SettingsPage() {
             <div className="min-w-0">
               <h2 className="text-lg font-semibold">Connected platforms</h2>
               <p className="text-sm text-[var(--muted)]">Connect or disconnect your social accounts from Profile.</p>
+              {connectionsError && (
+                <p role="alert" className="mt-2 text-xs text-rose-700">{connectionsError}</p>
+              )}
+              <ul aria-label="Connection status" className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                {(["facebook", "instagram"] as const).map((platform) => {
+                  const connection = connections.find((item) => item.platform === platform);
+                  const label = !connectionsLoaded
+                    ? "Checking..."
+                    : connection?.status === "token_expired"
+                      ? "Token expired"
+                      : connection?.status === "connected"
+                        ? "Connected"
+                        : connection?.status === "unavailable"
+                          ? "Status unavailable"
+                          : "Not connected";
+                  return (
+                    <li key={platform} className="text-xs text-[var(--muted)]">
+                      <span className="capitalize">{platform}</span>: {label}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
             <Link href="/profile#profile-connections" className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
               Manage connections

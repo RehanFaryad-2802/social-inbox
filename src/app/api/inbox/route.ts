@@ -3,9 +3,16 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { GoogleReconnectRequiredError } from "@/lib/google-token";
+import { markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
-import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
+import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
+import type {
+  AccountContext,
+  ConnectionStatus,
+  InboxMessage,
+  PlatformName,
+} from "@/lib/platforms/types";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isCacheSchemaMissing } from "@/lib/app-settings";
 import {
@@ -18,8 +25,15 @@ import {
 type PlatformError = {
   platform: PlatformName;
   message: string;
+  status?: number;
+  code?: number;
   kind?: "notice";
   reconnect?: boolean;
+};
+
+type PlatformStatus = {
+  status: ConnectionStatus;
+  message?: string;
 };
 
 function simpleError(error: unknown) {
@@ -42,6 +56,68 @@ const jobs: Array<{
   { platform: "facebook", accountPlatform: "facebook" },
   { platform: "instagram", accountPlatform: "instagram" },
 ];
+
+function getAccountStatus(
+  account: AccountContext | undefined,
+  platform: PlatformName,
+): PlatformStatus {
+  if (!account?.accessToken) return { status: "not_connected" };
+  if (
+    account.metadata.tokenStatus === "expired" ||
+    (platform !== "youtube" &&
+      account.expiresAt !== undefined &&
+      account.expiresAt <= Math.floor(Date.now() / 1000))
+  ) {
+    return {
+      status: "token_expired",
+      message: typeof account.metadata.tokenErrorMessage === "string"
+        ? account.metadata.tokenErrorMessage
+        : undefined,
+    };
+  }
+  return { status: "connected" };
+}
+
+async function loadPlatformStatuses(userId: string): Promise<Record<PlatformName, PlatformStatus>> {
+  const entries = await Promise.all(jobs.map(async ({ platform, accountPlatform }) => {
+    try {
+      const accounts = await getAccounts(userId, accountPlatform);
+      return [platform, getAccountStatus(accounts[0], platform)] as const;
+    } catch (error) {
+      return [platform, {
+        status: "unavailable",
+        message: simpleError(error),
+      } satisfies PlatformStatus] as const;
+    }
+  }));
+  return Object.fromEntries(entries) as Record<PlatformName, PlatformStatus>;
+}
+
+async function markExpiredToken(
+  platform: PlatformName,
+  account: AccountContext,
+  error: unknown,
+) {
+  if (
+    platform === "youtube" ||
+    !(error instanceof MetaGraphApiError) ||
+    error.code !== 190
+  ) {
+    return false;
+  }
+
+  try {
+    await markConnectedAccountExpired({
+      userId: account.userId,
+      platform,
+      providerAccountId: account.providerAccountId,
+      message: error.message,
+    });
+  } catch (persistenceError) {
+    console.error(`Could not persist expired ${platform} token status:`, persistenceError);
+  }
+  return true;
+}
 
 async function applyMessageStates(userId: string, messages: InboxMessage[]) {
   try {
@@ -77,10 +153,16 @@ async function applyMessageStates(userId: string, messages: InboxMessage[]) {
 
 async function refreshInboxCache(userId: string, commentsOnly: boolean) {
   await Promise.all(jobs.map(async ({ platform, accountPlatform }) => {
+    let accounts: Awaited<ReturnType<typeof getAccounts>>;
     try {
-      const accounts = await getAccounts(userId, accountPlatform);
-      if (accounts.length === 0) return;
-      for (const account of accounts) {
+      accounts = await getAccounts(userId, accountPlatform);
+    } catch (error) {
+      console.error(`Background ${platform} inbox refresh failed:`, error);
+      return;
+    }
+    if (accounts.length === 0) return;
+    for (const account of accounts) {
+      try {
         const adapter = platforms[platform];
         const comments = await adapter.fetchMessages(account);
         await writeCachedItems(
@@ -103,13 +185,19 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
             dms.map((message) => ({ id: message.id, sortTime: message.time, data: message })),
           );
         }
+      } catch (error) {
+        console.error(`Background ${platform} inbox refresh failed:`, error);
+        await markExpiredToken(platform, account, error);
+        return;
       }
+    }
+    try {
       await writeCacheSync(userId, platform, "comments", null);
       if (!commentsOnly && platform !== "youtube") {
         await writeCacheSync(userId, platform, "dms", null);
       }
     } catch (error) {
-      console.error(`Background ${platform} inbox refresh failed:`, error);
+      console.error(`Background ${platform} inbox cache sync failed:`, error);
     }
   }));
 }
@@ -162,6 +250,11 @@ export async function GET(request: Request) {
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
+  const platformStatuses: Record<PlatformName, PlatformStatus> = {
+    youtube: { status: "not_connected" },
+    facebook: { status: "not_connected" },
+    instagram: { status: "not_connected" },
+  };
   if (pageSettingsError) {
     errors.push({
       platform: "youtube",
@@ -186,6 +279,14 @@ export async function GET(request: Request) {
         ? dmSync.length > 0
         : commentSync.length > 0 && (commentsOnly || hasDmSyncForConnectedPlatforms);
       if (hasEnoughSync) {
+        const platformStatuses = await loadPlatformStatuses(userId);
+        const cachedErrors = (Object.entries(platformStatuses) as [PlatformName, PlatformStatus][])
+          .filter(([, state]) => state.status === "token_expired")
+          .map(([platform, state]) => ({
+            platform,
+            message: state.message || "The access token has expired.",
+            reconnect: true,
+          }));
         const allCachedMessages = (dmsOnly
           ? dmRows.map((row) => row.item.data)
           : commentsOnly
@@ -228,7 +329,8 @@ export async function GET(request: Request) {
             connected: dmsOnly
               ? [...new Set(dmSync.map((row) => row.platform))]
               : connectedFromCache,
-            errors: [],
+            platformStatuses,
+            errors: cachedErrors,
             stateError,
             unreadCount,
             lastUpdated: new Date(Math.min(...syncTimes)).toISOString(),
@@ -256,6 +358,7 @@ export async function GET(request: Request) {
       try {
         accounts = await getAccounts(userId, accountPlatform);
       } catch (error) {
+        platformStatuses[platform] = { status: "unavailable", message: simpleError(error) };
         errors.push({
           platform,
           message: simpleError(error),
@@ -267,16 +370,24 @@ export async function GET(request: Request) {
       connected.push(platform);
 
       const adapter = platforms[platform];
+      platformStatuses[platform] = getAccountStatus(accounts[0], platform);
       for (const account of accounts) {
         if (commentsOnly || !adapter.fetchDirectMessages) {
           try {
             messages.push(...(await adapter.fetchMessages(account)));
           } catch (error) {
+            const expired = await markExpiredToken(platform, account, error);
+            if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(error) };
             errors.push({
               platform,
               message: simpleError(error),
+              ...(error instanceof MetaGraphApiError
+                ? { status: error.status, ...(error.code === null ? {} : { code: error.code }) }
+                : {}),
               reconnect:
-                platform === "youtube" && error instanceof GoogleReconnectRequiredError,
+                (platform === "youtube" && error instanceof GoogleReconnectRequiredError) ||
+                platform === "facebook" ||
+                platform === "instagram",
             });
           }
           continue;
@@ -289,18 +400,36 @@ export async function GET(request: Request) {
         if (contentResult.status === "fulfilled") {
           messages.push(...contentResult.value);
         } else {
+          const expired = await markExpiredToken(platform, account, contentResult.reason);
+          if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(contentResult.reason) };
           errors.push({
             platform,
             message: simpleError(contentResult.reason),
+            ...(contentResult.reason instanceof MetaGraphApiError
+              ? {
+                  status: contentResult.reason.status,
+                  ...(contentResult.reason.code === null ? {} : { code: contentResult.reason.code }),
+                }
+              : {}),
+            reconnect: platform === "facebook" || platform === "instagram",
           });
         }
         if (directMessageResult.status === "fulfilled") {
           messages.push(...directMessageResult.value);
         } else {
+          const expired = await markExpiredToken(platform, account, directMessageResult.reason);
+          if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(directMessageResult.reason) };
           errors.push({
             platform,
             message: simpleError(directMessageResult.reason),
+            ...(directMessageResult.reason instanceof MetaGraphApiError
+              ? {
+                  status: directMessageResult.reason.status,
+                  ...(directMessageResult.reason.code === null ? {} : { code: directMessageResult.reason.code }),
+                }
+              : {}),
             kind: "notice",
+            reconnect: platform === "facebook" || platform === "instagram",
           });
         }
       }
@@ -389,6 +518,7 @@ export async function GET(request: Request) {
     {
       messages: pageMessages,
       connected: [...new Set(connected)],
+      platformStatuses,
       errors,
       stateError,
       unreadCount,
