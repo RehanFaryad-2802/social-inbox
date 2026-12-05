@@ -100,6 +100,12 @@ function redirectToSettings(baseUrl: string, error: string) {
   return NextResponse.redirect(url);
 }
 
+function redirectToProfile(baseUrl: string, error: string) {
+  const url = new URL("/profile#profile-connections", baseUrl);
+  url.searchParams.set("connectionError", `TikTok: ${safeErrorMessage(error)}`);
+  return NextResponse.redirect(url);
+}
+
 function clearCookies(response: NextResponse, baseUrl: string) {
   const options = {
     httpOnly: true,
@@ -122,7 +128,10 @@ export async function beginTikTokConnection(request: NextRequest) {
   const baseUrl = getBaseUrl(request);
   const clientKey = process.env.TIKTOK_CLIENT_KEY;
   if (!clientKey || !process.env.TIKTOK_CLIENT_SECRET) {
-    return redirectToSettings(baseUrl, "TikTok OAuth credentials are missing.");
+    return redirectToProfile(
+      baseUrl,
+      "OAuth credentials are missing. Set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET, then restart the app.",
+    );
   }
 
   const nonce = randomBytes(32).toString("base64url");

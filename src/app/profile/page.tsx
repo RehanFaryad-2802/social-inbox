@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -47,6 +48,17 @@ type SettingsSummary = {
 };
 
 const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok"];
+
+function ConnectionCallbackError() {
+  const searchParams = useSearchParams();
+  const message = searchParams.get("connectionError");
+  if (!message) return null;
+  return (
+    <p role="alert" className="break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+      {message}
+    </p>
+  );
+}
 
 function isUnread(message: InboxMessage) {
   return !message.isRead && !(message.type === "dm" && message.senderName === "You");
@@ -241,6 +253,9 @@ export default function ProfilePage() {
             {error}
           </p>
         )}
+        <Suspense fallback={null}>
+          <ConnectionCallbackError />
+        </Suspense>
 
         <section aria-labelledby="profile-stats">
           <h2 id="profile-stats" className="mb-3 text-base font-bold">Overview</h2>
