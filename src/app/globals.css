@@ -17,6 +17,8 @@
   --inbox-selected-accent: #2563eb;
   --filter-selected-background: #1e293b;
   --filter-selected-foreground: #ffffff;
+  --filter-control-background: #102a43;
+  --filter-control-foreground: #f8fafc;
 }
 
 @theme inline {
@@ -43,6 +45,8 @@
   --inbox-selected-accent: #60a5fa;
   --filter-selected-background: #e2e8f0;
   --filter-selected-foreground: #0f172a;
+  --filter-control-background: #172b45;
+  --filter-control-foreground: #f1f5f9;
 }
 
 :root[data-theme="dark"] .bg-slate-50,

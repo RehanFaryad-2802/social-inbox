@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import NoticeInfo from "@/components/notice-info";
 import { getNoticeById } from "@/lib/notices";
 
@@ -50,8 +50,8 @@ export default function FilterPanel({
   children?: ReactNode;
 }) {
   return (
-    <div className="app-card space-y-2 p-2">
-      <header className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+    <div className="app-card space-y-3 p-3">
+      <header className="flex items-center justify-between">
         <h2 className="text-sm font-bold text-[var(--foreground)]">Filters</h2>
         {onClose && (
           <button
@@ -71,26 +71,28 @@ export default function FilterPanel({
 
       {children}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-3">
         <DropdownCard {...date} />
         <DropdownCard {...sort} />
       </div>
 
-      <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-1.5">
-        <p className="mb-1.5 text-[10px] font-semibold text-[var(--muted)]">{defaultLabel}</p>
-        <div className="grid grid-cols-2 gap-1.5">
+      <section className="space-y-2">
+        <p className="inline-flex rounded-full bg-[var(--surface-muted)] px-2 py-1 text-[10px] font-semibold text-[var(--muted)]">
+          {defaultLabel}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={savingDefault}
             onClick={onSaveAsDefault}
-            className="h-[30px] rounded-md border border-[var(--border)] px-1 text-[11px] font-semibold text-[var(--foreground)] disabled:opacity-50"
+            className="h-9 rounded-lg bg-[var(--filter-control-background)] px-2 text-[11px] font-semibold text-[var(--filter-control-foreground)] shadow-sm transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {savingDefault ? "Saving..." : "Save as default"}
           </button>
           <button
             type="button"
             onClick={onResetToDefault}
-            className="h-[30px] rounded-md border border-[var(--border)] px-1 text-[11px] font-semibold text-[var(--foreground)]"
+            className="h-9 rounded-lg bg-[var(--surface-muted)] px-2 text-[11px] font-semibold text-[var(--foreground)] transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
             Reset to default
           </button>
@@ -107,21 +109,27 @@ export default function FilterPanel({
 
 function DropdownCard({ title, value, options, onChange }: FilterPanelDropdown) {
   return (
-    <label className="min-w-0 rounded-md border border-[var(--border)] bg-[var(--surface)] p-1.5">
-      <span className="mb-1 block border-b border-[var(--border)] pb-1 text-[10px] font-bold uppercase tracking-wide text-[var(--muted)]">
+    <label className="block min-w-0">
+      <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-[var(--muted)]">
         {title}
       </span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-[30px] w-full min-w-0 rounded border border-[var(--border)] bg-[var(--surface)] px-1 text-[13px] font-normal text-[var(--foreground)]"
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}{option.count === undefined ? "" : ` (${option.count})`}
-          </option>
-        ))}
-      </select>
+      <span className="relative block">
+        <select
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="h-10 w-full min-w-0 appearance-none rounded-lg border border-transparent bg-[var(--filter-control-background)] px-3 pr-9 text-[13px] font-medium text-[var(--filter-control-foreground)] shadow-sm transition-colors hover:brightness-110 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value} disabled={option.disabled}>
+              {option.label}{option.count === undefined ? "" : ` (${option.count})`}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--filter-control-foreground)]"
+        />
+      </span>
     </label>
   );
 }
