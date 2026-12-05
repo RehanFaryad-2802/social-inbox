@@ -1534,7 +1534,7 @@ export default function InboxPage() {
             ) : typeFilter === "dm" ? (
               <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
                 <section
-                  className={`flex min-h-0 min-w-0 flex-col gap-3 md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${
+                  className={`flex min-h-0 min-w-0 flex-col gap-3 md:rounded-xl md:border md:border-slate-200 md:bg-[var(--surface)] md:p-3 ${
                     activeConversation ? "hidden md:flex" : ""
                   }`}
                 >
