@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import Avatar from "@/components/avatar";
 import DropdownMenu from "@/components/dropdown-menu";
+import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
 import type {
   InboxMessage,
@@ -386,9 +387,9 @@ export default function PostDetail({
               </p>
             )}
             {post.platform === "tiktok" ? (
-              <p className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-                Comments not available for TikTok.
-              </p>
+              <div className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center">
+                <NoticeInfo noticeId="tiktok-comments-unavailable" />
+              </div>
             ) : comments.length === 0 && loadingComments ? (
               <p role="status" className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
                 Loading comments...

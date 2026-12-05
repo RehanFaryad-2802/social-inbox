@@ -6,6 +6,7 @@ import { useTheme } from "@/components/theme-provider";
 import type { ThemeChoice } from "@/components/theme-provider";
 import { useSession } from "next-auth/react";
 import { saveLocalSettings } from "@/lib/client-settings";
+import NoticeInfo from "@/components/notice-info";
 
 const choices: Array<{ value: ThemeChoice; label: string }> = [
   { value: "light", label: "Light" },
@@ -61,9 +62,8 @@ export default function ThemeToggle() {
   }
 
   return (
-    <label className="inline-flex h-10 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-sm text-[var(--foreground)]">
+    <div className="inline-flex h-10 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-sm text-[var(--foreground)]">
       <Icon className="h-4 w-4" aria-hidden="true" />
-      <span className="sr-only">Theme</span>
       <select
         aria-label="Theme"
         value={theme}
@@ -76,8 +76,8 @@ export default function ThemeToggle() {
           </option>
         ))}
       </select>
-      {deviceOnly && <span className="text-[10px] text-[var(--muted)]">Settings saved on this device only</span>}
+      {deviceOnly && <NoticeInfo noticeId="settings-device-only" />}
       {error && <span className="sr-only">{error}</span>}
-    </label>
+    </div>
   );
 }

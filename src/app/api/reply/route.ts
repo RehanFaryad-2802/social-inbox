@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
+import { getNoticeById } from "@/lib/notices";
 
 const validPlatforms: PlatformName[] = ["youtube", "facebook", "instagram"];
 
@@ -56,8 +57,11 @@ export async function POST(request: Request) {
     if (!Number.isFinite(lastIncomingTime) || Date.now() - lastIncomingTime >= 24 * 60 * 60 * 1000) {
       return NextResponse.json(
         {
-          error:
-            "You can't reply here: Messenger only allows replies within 24 hours of their last message. It reopens when they message you again.",
+          error: getNoticeById(
+            message.platform === "instagram"
+              ? "instagram-reply-window"
+              : "messenger-reply-window",
+          ).message,
         },
         { status: 403 },
       );

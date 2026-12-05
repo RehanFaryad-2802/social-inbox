@@ -14,6 +14,7 @@ import {
 import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
 import SectionPageHeader from "@/components/section-page-header";
+import NoticeInfo from "@/components/notice-info";
 import type { ConnectionStatus, PlatformName } from "@/lib/platforms/types";
 
 type ConnectionSummary = {
@@ -343,9 +344,7 @@ export default function SettingsPage() {
       <SectionPageHeader title="Settings" />
       <div className="mx-auto max-w-2xl px-3 sm:px-5">
         {localOnly && (
-          <p role="status" className="mb-3 text-xs text-[var(--muted)]">
-            Settings saved on this device only
-          </p>
+          <div role="status" className="mb-3"><NoticeInfo noticeId="settings-device-only" /></div>
         )}
         {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
 
@@ -475,7 +474,9 @@ export default function SettingsPage() {
           <section className="app-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div className="min-w-0">
               <h2 className="text-lg font-semibold">Connected platforms</h2>
-              <p className="text-sm text-[var(--muted)]">Connect or disconnect your social accounts from Profile.</p>
+              <div className="text-sm text-[var(--muted)]">
+                <NoticeInfo noticeId="connections-managed-in-profile" />
+              </div>
               {connectionsError && (
                 <p role="alert" className="mt-2 text-xs text-rose-700">{connectionsError}</p>
               )}

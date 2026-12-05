@@ -10,6 +10,7 @@ import {
   type AppSettings,
 } from "@/lib/app-settings";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getNoticeById } from "@/lib/notices";
 
 function toDatabaseRow(
   userId: string,
@@ -81,7 +82,7 @@ export async function GET() {
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
           filterDefaultsAvailable: false,
-          warning: "Settings and server caching are unavailable until the Supabase cache/settings migration is applied.",
+          warning: getNoticeById("settings-storage-migration").message,
         },
         { headers: { "Cache-Control": "no-store" } },
       );
@@ -97,7 +98,7 @@ export async function GET() {
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
           filterDefaultsAvailable: stored.filterDefaultsAvailable,
-          warning: "Cache storage is unavailable until the Supabase cache/settings migration is applied.",
+          warning: getNoticeById("cache-storage-migration").message,
         },
         { headers: { "Cache-Control": "no-store" } },
       );

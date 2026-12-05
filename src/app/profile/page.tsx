@@ -20,8 +20,10 @@ import {
 import Avatar from "@/components/avatar";
 import AuthButtons from "@/components/auth-buttons";
 import PlatformIcon from "@/components/platform-icon";
+import NoticeInfo from "@/components/notice-info";
 import SectionPageHeader from "@/components/section-page-header";
 import { clearClientCache } from "@/lib/client-cache";
+import { findNoticeByMessage } from "@/lib/notices";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
 type Connection = {
@@ -79,6 +81,7 @@ export default function ProfilePage() {
   const [busy, setBusy] = useState<PlatformName | null>(null);
   const [error, setError] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  const cacheWarningNotice = cache?.warning ? findNoticeByMessage(cache.warning) : undefined;
 
   const loadConnections = useCallback(async () => {
     setLoadingConnections(true);
@@ -351,7 +354,15 @@ export default function ProfilePage() {
                     ? `${cache.cacheStats.items.toLocaleString()} items · ${formatBytes(cache.cacheStats.bytes)}`
                     : "Loading cache summary..."}
                 </p>
-                {cache?.warning && <p className="mt-1 text-xs text-amber-700">{cache.warning}</p>}
+                {cache?.warning && (
+                  cacheWarningNotice ? (
+                    <div className="mt-1">
+                      <NoticeInfo noticeId={cacheWarningNotice.id} />
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-amber-700">{cache.warning}</p>
+                  )
+                )}
               </div>
             </div>
             <Link href="/settings" className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">

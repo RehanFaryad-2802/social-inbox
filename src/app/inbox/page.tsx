@@ -34,9 +34,11 @@ import ConversationChat, { type DmConversation } from "@/components/conversation
 import ConversationRow from "@/components/conversation-row";
 import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
+import NoticeInfo from "@/components/notice-info";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { defaultFilterDefaults, type SavedInboxFilters } from "@/lib/app-settings";
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
+import { getNoticeById, type NoticeId } from "@/lib/notices";
 
 type InboxResponse = {
   messages: InboxMessage[];
@@ -57,6 +59,7 @@ type InboxResponse = {
     code?: number;
     kind?: "notice";
     reconnect?: boolean;
+    noticeId?: NoticeId;
   }>;
   stateError?: string;
 };
@@ -957,10 +960,9 @@ export default function InboxPage() {
               key={`disconnected-${platform}`}
               className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[var(--surface)] px-3 py-2 text-xs text-[var(--muted)]"
             >
-              <span>
-                <strong className="capitalize">{platform}</strong> not connected for this account.
-                {" "}Connect in Settings → Connections.
-              </span>
+              <NoticeInfo
+                noticeId={platform === "facebook" ? "facebook-not-connected" : "instagram-not-connected"}
+              />
               <Link
                 href="/api/connect/facebook"
                 className="shrink-0 rounded-md border border-[var(--border)] bg-white px-2.5 py-1.5 font-semibold text-[var(--foreground)]"
@@ -974,14 +976,17 @@ export default function InboxPage() {
           fallback && (
             <div
               key={`fallback-${platform}`}
-              role="status"
+              role="alert"
               className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
             >
               <span className="min-w-0">
                 <strong className="capitalize">{platform}</strong>:{" "}
-                {fallback.lastSyncedAt
-                  ? `Showing saved data from ${new Date(fallback.lastSyncedAt).toLocaleString()}.`
-                  : "No saved data is available."}{" "}
+                <NoticeInfo
+                  noticeId={fallback.lastSyncedAt ? "saved-inbox-fallback" : "no-saved-inbox-data"}
+                  message={fallback.lastSyncedAt
+                    ? `Showing saved data from ${new Date(fallback.lastSyncedAt).toLocaleString()}.`
+                    : undefined}
+                />{" "}
                 Live refresh failed: {shortReason(fallback.reason)}
               </span>
               <button
@@ -995,39 +1000,49 @@ export default function InboxPage() {
             </div>
           )
         ))}
-        {data?.errors.map((error, index) => (
-          <div
-            key={`${error.platform}-${error.kind || "error"}-${index}`}
-            role="alert"
-            className={`mb-3 flex items-start gap-2 rounded-lg border ${
-              error.reconnect
-                ? "border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"
-                : `border-amber-200 bg-amber-50 text-amber-800 ${
-                    error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
-                  }`
-            }`}
-          >
-            {(error.kind !== "notice" || error.reconnect) && (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            )}
-            <span>
-              <strong className={error.kind === "notice" && !error.reconnect ? "" : "capitalize"}>
-                {error.kind === "notice" && !error.reconnect ? "Notice" : error.platform}:
-              </strong>{" "}
-              {error.reconnect
-                ? `${error.message}${error.message.endsWith(".") ? "" : "."}`
-                : error.message}
-              {error.reconnect && (
-                <Link
-                  href={error.platform === "youtube" ? "/api/connect/google" : "/api/connect/facebook"}
-                  className="ml-2 inline-flex rounded-md border border-rose-300 px-2 py-1 font-semibold underline underline-offset-2"
-                >
-                  Reconnect {error.platform}
-                </Link>
+        {data?.errors.map((error, index) => {
+          const key = `${error.platform}-${error.kind || "error"}-${index}`;
+          if (error.noticeId) {
+            return (
+              <div key={key} role="status" className="mb-2">
+                <NoticeInfo noticeId={error.noticeId} />
+              </div>
+            );
+          }
+          return (
+            <div
+              key={key}
+              role="alert"
+              className={`mb-3 flex items-start gap-2 rounded-lg border ${
+                error.reconnect
+                  ? "border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"
+                  : `border-amber-200 bg-amber-50 text-amber-800 ${
+                      error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
+                    }`
+              }`}
+            >
+              {(error.kind !== "notice" || error.reconnect) && (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               )}
-            </span>
-          </div>
-        ))}
+              <span>
+                <strong className={error.kind === "notice" && !error.reconnect ? "" : "capitalize"}>
+                  {error.kind === "notice" && !error.reconnect ? "Notice" : error.platform}:
+                </strong>{" "}
+                {error.reconnect
+                  ? `${error.message}${error.message.endsWith(".") ? "" : "."}`
+                  : error.message}
+                {error.reconnect && (
+                  <Link
+                    href={error.platform === "youtube" ? "/api/connect/google" : "/api/connect/facebook"}
+                    className="ml-2 inline-flex rounded-md border border-rose-300 px-2 py-1 font-semibold underline underline-offset-2"
+                  >
+                    Reconnect {error.platform}
+                  </Link>
+                )}
+              </span>
+            </div>
+          );
+        })}
         {(data?.stateError || stateActionError) && (
           <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             {stateActionError || data?.stateError}
@@ -1747,7 +1762,11 @@ function InboxFilterSidebar({
             Reset to default
           </button>
         </div>
-        {defaultError && <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>}
+        {defaultError === getNoticeById("settings-device-only").message ? (
+          <div role="status" className="mt-2"><NoticeInfo noticeId="settings-device-only" /></div>
+        ) : defaultError ? (
+          <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>
+        ) : null}
       </div>
       <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
         Date

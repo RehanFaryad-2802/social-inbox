@@ -10,6 +10,7 @@ import {
   readLocalSettings,
   saveLocalSettings,
 } from "@/lib/client-settings";
+import { getNoticeById } from "@/lib/notices";
 
 type FilterPage = "posts" | "inbox";
 
@@ -217,7 +218,7 @@ export function useFilterDefaults<Page extends FilterPage>(
     hasSavedDefault: defaults.saved[page],
     ready,
     saving,
-    error: localOnly ? "Settings saved on this device only" : error,
+    error: localOnly ? getNoticeById("settings-device-only").message : error,
     saveDefault,
   };
 }

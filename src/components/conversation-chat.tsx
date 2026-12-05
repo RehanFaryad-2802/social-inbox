@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { Archive, ArrowLeft, Send, Star } from "lucide-react";
 import Avatar from "@/components/avatar";
+import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 
@@ -98,7 +99,9 @@ export default function ConversationChat({
   const replyWindowHint = isMetaConversation && currentTime > 0 && replyWindowOpen
     ? `Reply window closes in ${Math.floor(minutesRemaining / 60)}h ${minutesRemaining % 60}m`
     : null;
-  const replyWindowPlatform = conversation.platform === "instagram" ? "Instagram" : "Messenger";
+  const replyWindowNotice = conversation.platform === "instagram"
+    ? "instagram-reply-window"
+    : "messenger-reply-window";
 
   useEffect(() => {
     const container = messagesContainer.current;
@@ -258,12 +261,19 @@ export default function ConversationChat({
         }}
       >
         {!replyWindowOpen && (
-          <p role="status" className="text-xs text-slate-500">
-            You can&apos;t reply here: {replyWindowPlatform} only allows replies within 24 hours of their last message. It reopens when they message you again.
-          </p>
+          <div role="status" className="text-xs text-slate-500">
+            <NoticeInfo noticeId={replyWindowNotice} />
+          </div>
         )}
         {replyWindowHint && (
-          <p className="text-[11px] text-slate-500">{replyWindowHint}</p>
+          <div className="text-[11px] text-slate-500">
+            <NoticeInfo
+              noticeId={conversation.platform === "instagram"
+                ? "instagram-reply-window-open"
+                : "facebook-reply-window-open"}
+              message={`${replyWindowHint}.`}
+            />
+          </div>
         )}
         {savedReplies.length > 0 && (
           <select

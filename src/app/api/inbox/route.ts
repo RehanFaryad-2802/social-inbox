@@ -15,6 +15,7 @@ import type {
 } from "@/lib/platforms/types";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isCacheSchemaMissing } from "@/lib/app-settings";
+import { getNoticeById, type NoticeId } from "@/lib/notices";
 import {
   readCacheSync,
   readCachedItems,
@@ -29,6 +30,7 @@ type PlatformError = {
   code?: number;
   kind?: "notice";
   reconnect?: boolean;
+  noticeId?: NoticeId;
 };
 
 type PlatformStatus = {
@@ -292,7 +294,8 @@ export async function GET(request: Request) {
     errors.push({
       platform: "youtube",
       kind: "notice",
-      message: "Inbox settings and server cache need the Supabase cache/settings migration. Using the default page size for now.",
+      noticeId: "inbox-settings-migration",
+      message: getNoticeById("inbox-settings-migration").message,
     });
   }
 
@@ -537,10 +540,14 @@ export async function GET(request: Request) {
       errors.push({
         platform,
         kind: "notice",
-        message:
+        noticeId: platform === "instagram"
+          ? "instagram-no-dm-conversations"
+          : "facebook-no-messenger-conversations",
+        message: getNoticeById(
           platform === "instagram"
-            ? "Meta returned no Instagram conversations. If you expect DMs, enable Allow Access to Messages in Instagram Settings > Messages and story replies > Message controls > Connected tools."
-            : "Meta returned no Facebook Messenger conversations. If you expect DMs, confirm this is the correct Page and that Page messaging access is enabled.",
+            ? "instagram-no-dm-conversations"
+            : "facebook-no-messenger-conversations",
+        ).message,
       });
     }
   }

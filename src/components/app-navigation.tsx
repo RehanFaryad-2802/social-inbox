@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import {
   CircleHelp,
+  Info,
   LayoutGrid,
   Inbox,
   Link2,
@@ -27,6 +28,7 @@ const accountLinks = [
   { href: "/settings", label: "Settings", icon: Settings },
   { href: "/connections", label: "Connections", icon: Link2 },
   { href: "/help", label: "Help", icon: CircleHelp },
+  { href: "/notices", label: "Notices & Info", icon: Info },
 ];
 
 export default function AppNavigation() {

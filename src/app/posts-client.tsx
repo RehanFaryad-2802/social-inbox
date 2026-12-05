@@ -9,10 +9,12 @@ import AuthButtons from "@/components/auth-buttons";
 import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import DropdownMenu from "@/components/dropdown-menu";
 import PostDetail from "@/components/post-detail";
+import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { defaultFilterDefaults, type SavedPostFilters } from "@/lib/app-settings";
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
+import { getNoticeById } from "@/lib/notices";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
 
@@ -917,9 +919,7 @@ function PostsFilterSidebar({
         onChange={(platform) => onChange({ ...filters, platform })}
       />
       {filters.platform === "tiktok" && (
-        <p className="mb-3 rounded-lg bg-[var(--surface-muted)] px-2.5 py-2 text-xs text-[var(--muted)]">
-          Comments not available for TikTok.
-        </p>
+        <div className="mb-3"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
       )}
       <FilterChoices
         title="Type"
@@ -982,7 +982,11 @@ function PostsFilterSidebar({
             Reset to default
           </button>
         </div>
-        {defaultError && <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>}
+        {defaultError === getNoticeById("settings-device-only").message ? (
+          <div role="status" className="mt-2"><NoticeInfo noticeId="settings-device-only" /></div>
+        ) : defaultError ? (
+          <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>
+        ) : null}
       </div>
       <div className="flex gap-2 border-t border-[var(--border)] pt-3">
         <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
