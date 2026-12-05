@@ -34,6 +34,7 @@ import ConversationRow from "@/components/conversation-row";
 import { GmailThreadRow, GmailThreadView } from "@/components/gmail-mail-view";
 import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
+import { getConversationKey } from "@/lib/platforms/conversation-key";
 import NoticeInfo from "@/components/notice-info";
 import FilterPanel, {
   type FilterPanelDropdown,
@@ -114,12 +115,7 @@ function groupDirectMessages(messages: InboxMessage[]): DmConversation[] {
   const groups = new Map<string, InboxMessage[]>();
   for (const message of messages) {
     if (message.type !== "dm") continue;
-    const target = message.replyTarget?.id ?? "";
-    const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
-    const identity = message.platform === "gmail"
-      ? `${message.replyTarget?.kind === "gmail-dm" ? message.replyTarget.accountId : ""}:${target}`
-      : recipientId || message.link || message.senderName.toLocaleLowerCase();
-    const key = `${message.platform}:${identity}`;
+    const key = getConversationKey(message);
     groups.set(key, [...(groups.get(key) ?? []), message]);
   }
 
@@ -201,6 +197,8 @@ export default function InboxPage() {
   const [cacheError, setCacheError] = useState("");
   const [selectedMessageKey, setSelectedMessageKey] = useState("");
   const [selectedConversationKey, setSelectedConversationKey] = useState<string | null>(null);
+  const handledNotificationRef = useRef<string | null>(null);
+  const requestedNotificationRef = useRef<string | null>(null);
   const [openedUnreadThreadKey, setOpenedUnreadThreadKey] = useState<string | null>(null);
   const [conversationCursors, setConversationCursors] = useState<Record<string, string | null>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -355,15 +353,18 @@ export default function InboxPage() {
     await updateMessagesState([message], action);
   }, [updateMessagesState]);
 
-  async function markMessagesAsRead(messages: InboxMessage[]) {
+  const markMessagesAsRead = useCallback(async (messages: InboxMessage[]) => {
     await updateMessagesState(messages.filter(isUnreadMessage), "read");
-  }
+  }, [updateMessagesState]);
 
-  async function markAsRead(message: InboxMessage) {
+  const markAsRead = useCallback(async (message: InboxMessage) => {
     if (isUnreadMessage(message)) await markMessagesAsRead([message]);
-  }
+  }, [markMessagesAsRead]);
 
-  async function loadConversationMessages(conversation: DmConversation, cursor: string | null = null) {
+  const loadConversationMessages = useCallback(async (
+    conversation: DmConversation,
+    cursor: string | null = null,
+  ) => {
     const query = new URLSearchParams({
       type: "dms",
       conversation: conversation.key,
@@ -409,9 +410,9 @@ export default function InboxPage() {
     } catch (error) {
       setStateActionError(error instanceof Error ? error.message : "Could not load conversation messages.");
     }
-  }
+  }, []);
 
-  async function openConversation(conversation: DmConversation) {
+  const openConversation = useCallback(async (conversation: DmConversation) => {
     const keepUnreadPosition = conversation.platform === "gmail" &&
       (conversation.unreadCount > 0 || conversation.key === openedUnreadThreadKey);
     setSelectedConversationKey(conversation.key);
@@ -419,7 +420,7 @@ export default function InboxPage() {
     void loadConversationMessages(conversation);
     setSelectedMessageKey("");
     await markMessagesAsRead(conversation.messages);
-  }
+  }, [loadConversationMessages, markMessagesAsRead, openedUnreadThreadKey]);
 
   async function loadOlderConversation(conversation: DmConversation) {
     const cursor = conversationCursors[conversation.key];
@@ -463,7 +464,19 @@ export default function InboxPage() {
           ],
         }));
       } else {
-        setData(result);
+        const preserveNotificationMessages = new URLSearchParams(window.location.search)
+          .has("notificationConversation");
+        setData((current) => {
+          if (!preserveNotificationMessages || !current) return result;
+          const messages = new Map(
+            result.messages.map((message) => [`${message.platform}:${message.id}`, message]),
+          );
+          for (const message of current.messages) {
+            const key = `${message.platform}:${message.id}`;
+            if (!messages.has(key)) messages.set(key, message);
+          }
+          return { ...result, messages: [...messages.values()] };
+        });
         if (session?.user?.id && cacheEnabled) {
           void writeClientCache(session.user.id, "inbox", result).catch((error: unknown) => {
             setCacheError(error instanceof Error ? error.message : "Could not save inbox data to this device.");
@@ -723,6 +736,102 @@ export default function InboxPage() {
     () => groupDirectMessages(allMessages),
     [allMessages],
   );
+  useEffect(() => {
+    if (!data) return;
+    const params = new URLSearchParams(window.location.search);
+    const platform = params.get("notificationPlatform");
+    const conversationId = params.get("notificationConversation");
+    if (
+      !platform ||
+      !conversationId ||
+      !platformFilters.includes(platform as PlatformFilter)
+    ) return;
+    const target = `${platform}:${conversationId}`;
+    if (handledNotificationRef.current === target) return;
+
+    const conversation = allConversations.find(
+      (item) => item.platform === platform && item.key === conversationId,
+    );
+    if (conversation) {
+      handledNotificationRef.current = target;
+      setPlatformFilter(conversation.platform);
+      setTypeFilter("dm");
+      setStatusFilter(conversation.isDone ? "done" : "inbox");
+      void openConversation(conversation);
+      return;
+    }
+
+    const message = allMessages.find(
+      (item) => item.platform === platform && item.type === "comment" && item.id === conversationId,
+    );
+    if (message) {
+      handledNotificationRef.current = target;
+      setPlatformFilter(message.platform);
+      setTypeFilter("comment");
+      setStatusFilter(message.isDone ? "done" : "inbox");
+      setSelectedConversationKey(null);
+      setOpenedUnreadThreadKey(null);
+      setSelectedMessageKey(`${message.platform}-${message.id}`);
+      void markAsRead(message);
+      return;
+    }
+
+    if (requestedNotificationRef.current === target) return;
+    requestedNotificationRef.current = target;
+    void (async () => {
+      try {
+        const directMessageQuery = new URLSearchParams({
+          type: "dms",
+          conversation: conversationId,
+          refresh: "1",
+        });
+        const directMessageResponse = await fetch(
+          `/api/inbox?${directMessageQuery.toString()}`,
+          { cache: "no-store" },
+        );
+        const directMessageResult = await directMessageResponse.json() as InboxResponse & {
+          error?: string;
+        };
+        if (!directMessageResponse.ok) {
+          throw new Error(directMessageResult.error || "Could not load the notification conversation.");
+        }
+        let targetMessages = directMessageResult.messages;
+        if (!targetMessages.some((item) => item.platform === platform && item.type === "dm")) {
+          const messageQuery = new URLSearchParams({
+            messageId: conversationId,
+            messagePlatform: platform,
+            refresh: "1",
+          });
+          const messageResponse = await fetch(`/api/inbox?${messageQuery.toString()}`, {
+            cache: "no-store",
+          });
+          const messageResult = await messageResponse.json() as InboxResponse & { error?: string };
+          if (!messageResponse.ok) {
+            throw new Error(messageResult.error || "Could not load the notification message.");
+          }
+          targetMessages = messageResult.messages;
+        }
+        if (!targetMessages.some((item) => item.platform === platform)) {
+          throw new Error("The notification message is no longer available in the inbox.");
+        }
+        setData((current) => current && ({
+          ...current,
+          messages: [
+            ...new Map(
+              [...current.messages, ...targetMessages].map((item) => [
+                `${item.platform}:${item.id}`,
+                item,
+              ]),
+            ).values(),
+          ],
+        }));
+      } catch (error) {
+        setStateActionError(error instanceof Error
+          ? error.message
+          : "Could not load the notification message.");
+      }
+    })();
+  }, [allConversations, allMessages, data, markAsRead, openConversation]);
   const activeConversation = useMemo(
     () => allConversations.find((conversation) => conversation.key === selectedConversationKey),
     [allConversations, selectedConversationKey],

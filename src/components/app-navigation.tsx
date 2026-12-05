@@ -17,6 +17,7 @@ import {
   UserRound,
 } from "lucide-react";
 import Avatar from "@/components/avatar";
+import NotificationBell from "@/components/notification-bell";
 import { useUnreadCount } from "@/components/unread-count-provider";
 
 const tabs = [
@@ -169,21 +170,24 @@ export default function AppNavigation() {
           <Link href="/" className="truncate text-base font-bold tracking-tight text-[var(--foreground)]">
             Social Inbox
           </Link>
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label="Open account menu"
-            aria-haspopup="dialog"
-            aria-expanded={accountPanelOpen}
-            onClick={() => setAccountPanelOpen((open) => !open)}
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-full ring-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${accountPanelOpen ? "ring-2 ring-emerald-600" : ""}`}
-          >
-            <Avatar
-              name={name}
-              src={session?.user?.image ?? undefined}
-              className="h-8 w-8 text-xs"
-            />
-          </button>
+          <div className="flex items-center gap-1">
+            <NotificationBell />
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-label="Open account menu"
+              aria-haspopup="dialog"
+              aria-expanded={accountPanelOpen}
+              onClick={() => setAccountPanelOpen((open) => !open)}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full ring-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${accountPanelOpen ? "ring-2 ring-emerald-600" : ""}`}
+            >
+              <Avatar
+                name={name}
+                src={session?.user?.image ?? undefined}
+                className="h-8 w-8 text-xs"
+              />
+            </button>
+          </div>
         </div>
       </header>
       {accountPanel}

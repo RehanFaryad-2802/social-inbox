@@ -14,6 +14,8 @@ import type {
   PlatformName,
 } from "@/lib/platforms/types";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { fetchNotifications } from "@/lib/notifications";
+import { getConversationKey } from "@/lib/platforms/conversation-key";
 import { isCacheSchemaMissing } from "@/lib/app-settings";
 import { getNoticeById, type NoticeId } from "@/lib/notices";
 import {
@@ -61,13 +63,18 @@ function simpleError(error: unknown) {
   return "This account could not be loaded.";
 }
 
-function conversationKey(message: InboxMessage) {
-  const target = message.replyTarget?.id ?? "";
-  const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
-  const identity = message.platform === "gmail"
-    ? `${message.replyTarget?.kind === "gmail-dm" ? message.replyTarget.accountId : ""}:${target}`
-    : recipientId || message.link || message.senderName.toLocaleLowerCase();
-  return `${message.platform}:${identity}`;
+async function fetchWithNotifications(
+  userId: string,
+  platform: PlatformName,
+  fetchMessages: () => Promise<InboxMessage[]>,
+) {
+  const messages = await fetchMessages();
+  try {
+    await fetchNotifications(userId, messages);
+  } catch (error) {
+    console.error(`Could not save ${platform} notifications:`, error);
+  }
+  return messages;
 }
 
 const jobs: Array<{
@@ -211,7 +218,9 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
       try {
         const dms = (
           await Promise.all(
-            accounts.map((account) => platforms.gmail.fetchMessages(account)),
+            accounts.map((account) =>
+              fetchWithNotifications(userId, "gmail", () => platforms.gmail.fetchMessages(account)),
+            ),
           )
         ).flat();
         await writeCachedItems(
@@ -234,9 +243,17 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
     for (const account of accounts) {
       try {
         const adapter = platforms[platform];
-        const comments = await adapter.fetchMessages(account);
+        const comments = await fetchWithNotifications(
+          userId,
+          platform,
+          () => adapter.fetchMessages(account),
+        );
         const dms = !commentsOnly && adapter.fetchDirectMessages
-          ? await adapter.fetchDirectMessages(account)
+          ? await fetchWithNotifications(
+              userId,
+              platform,
+              () => adapter.fetchDirectMessages!(account),
+            )
           : null;
         await Promise.all([
           writeCachedItems(
@@ -289,6 +306,15 @@ export async function GET(request: Request) {
   const summaryOnly = searchParams.get("summary") === "1";
   const postId = searchParams.get("postId");
   const postPlatformParam = searchParams.get("postPlatform");
+  const requestedMessageId = searchParams.get("messageId");
+  const messagePlatformParam = searchParams.get("messagePlatform");
+  const messagePlatform = messagePlatformParam === "youtube" ||
+    messagePlatformParam === "facebook" ||
+    messagePlatformParam === "instagram" ||
+    messagePlatformParam === "tiktok" ||
+    messagePlatformParam === "gmail"
+    ? messagePlatformParam
+    : null;
   const postPlatform = postPlatformParam === "youtube" ||
     postPlatformParam === "facebook" ||
     postPlatformParam === "instagram"
@@ -297,6 +323,15 @@ export async function GET(request: Request) {
   const requestedConversation = searchParams.get("conversation");
   if (postPlatformParam && !postPlatform) {
     return NextResponse.json({ error: "That post platform is not supported." }, { status: 400 });
+  }
+  if (messagePlatformParam && !messagePlatform) {
+    return NextResponse.json({ error: "That message platform is not supported." }, { status: 400 });
+  }
+  if (
+    requestedMessageId &&
+    (!messagePlatform || requestedMessageId.length > 1_000)
+  ) {
+    return NextResponse.json({ error: "The message identifier is invalid." }, { status: 400 });
   }
   if (requestedConversation && requestedConversation.length > 1_000) {
     return NextResponse.json({ error: "The conversation identifier is too long." }, { status: 400 });
@@ -442,7 +477,11 @@ export async function GET(request: Request) {
               ])
           .filter((message) => !postId || message.postId === postId)
           .filter((message) => !postPlatform || message.platform === postPlatform)
-          .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
+          .filter((message) =>
+            !requestedMessageId ||
+            (message.platform === messagePlatform && message.id === requestedMessageId),
+          )
+          .filter((message) => !requestedConversation || getConversationKey(message) === requestedConversation);
         const stateError = await applyMessageStates(userId, allCachedMessages);
         const unreadCount = allCachedMessages.filter(
           (message) => !message.isRead && !(message.type === "dm" && message.senderName === "You"),
@@ -526,7 +565,11 @@ export async function GET(request: Request) {
         if (platform === "gmail") {
           if (commentsOnly) continue;
           try {
-            messages.push(...(await adapter.fetchMessages(account)));
+            messages.push(...(await fetchWithNotifications(
+              userId,
+              platform,
+              () => adapter.fetchMessages(account),
+            )));
           } catch (error) {
             const expired = await markExpiredToken(platform, account, error);
             addSavedFallback(platform, "dms", simpleError(error));
@@ -547,7 +590,11 @@ export async function GET(request: Request) {
         }
         if (commentsOnly || !adapter.fetchDirectMessages) {
           try {
-            messages.push(...(await adapter.fetchMessages(account)));
+            messages.push(...(await fetchWithNotifications(
+              userId,
+              platform,
+              () => adapter.fetchMessages(account),
+            )));
           } catch (error) {
             const expired = await markExpiredToken(platform, account, error);
             addSavedFallback(platform, "comments", simpleError(error));
@@ -568,8 +615,8 @@ export async function GET(request: Request) {
         }
 
         const [contentResult, directMessageResult] = await Promise.allSettled([
-          adapter.fetchMessages(account),
-          adapter.fetchDirectMessages(account),
+          fetchWithNotifications(userId, platform, () => adapter.fetchMessages(account)),
+          fetchWithNotifications(userId, platform, () => adapter.fetchDirectMessages!(account)),
         ]);
         if (contentResult.status === "fulfilled") {
           messages.push(...contentResult.value);
@@ -687,7 +734,11 @@ export async function GET(request: Request) {
     .filter((message) => !dmsOnly || message.type === "dm")
     .filter((message) => !postId || message.postId === postId)
     .filter((message) => !postPlatform || message.platform === postPlatform)
-    .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
+    .filter((message) =>
+      !requestedMessageId ||
+      (message.platform === messagePlatform && message.id === requestedMessageId),
+    )
+    .filter((message) => !requestedConversation || getConversationKey(message) === requestedConversation);
   if (summaryOnly) {
     return NextResponse.json(
       { unreadCount },

@@ -38,6 +38,8 @@ https://social-inbox-ashen.vercel.app/api/connect/google/callback
 
 Connect Gmail from Profile → Connected accounts. Apply the `2026120502_gmail_platform.sql` migration before connecting; it updates the connected-account, inbox-cache, and message-state platform constraints while retaining TikTok.
 
+Inbox notifications are stored in Supabase. Apply `supabase/migrations/2026120503_notifications.sql` before using the notification bell; notifications are deduplicated by user, platform, and message ID.
+
 ## TikTok connection setup
 
 Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic` and `video.list` scopes in the TikTok developer portal, and register these static redirect URIs:
