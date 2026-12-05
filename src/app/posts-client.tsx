@@ -380,6 +380,11 @@ export default function PostsClient({
     filters.sort !== "newest",
     filters.unreadCommentsOnly,
   ].filter(Boolean).length;
+  function updateFilters(nextFilters: PostFilters) {
+    setFilters(nextFilters);
+    setDraftFilters(nextFilters);
+  }
+
   const postRows = useMemo(() => {
     const rows: SocialPost[][] = [];
     for (let index = 0; index < filteredPosts.length; index += gridColumns) {
@@ -540,17 +545,10 @@ export default function PostsClient({
                 <PostsFilterSidebar
                   filters={draftFilters}
                   counts={platformCounts}
-                  onChange={setDraftFilters}
-                  onApply={() => setFilters(draftFilters)}
-                  onReset={() => {
-                    setFilters(defaultPostFilters);
-                    setDraftFilters(defaultPostFilters);
-                  }}
+                  onChange={updateFilters}
+                  onReset={() => updateFilters(defaultPostFilters)}
                   onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
-                  onResetToDefault={() => {
-                    setFilters(filterDefaults.defaultFilters);
-                    setDraftFilters(filterDefaults.defaultFilters);
-                  }}
+                  onResetToDefault={() => updateFilters(filterDefaults.defaultFilters)}
                   defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
                   savingDefault={filterDefaults.saving}
                   defaultError={filterDefaults.error}
@@ -780,21 +778,15 @@ export default function PostsClient({
                     mobile
                     filters={draftFilters}
                     counts={platformCounts}
-                    onChange={setDraftFilters}
+                    onChange={updateFilters}
                     onClose={() => setFilterDrawerOpen(false)}
-                    onApply={() => {
-                      setFilters(draftFilters);
-                      setFilterDrawerOpen(false);
-                    }}
                     onReset={() => {
-                      setFilters(defaultPostFilters);
-                      setDraftFilters(defaultPostFilters);
+                      updateFilters(defaultPostFilters);
                       setFilterDrawerOpen(false);
                     }}
                     onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
                     onResetToDefault={() => {
-                      setFilters(filterDefaults.defaultFilters);
-                      setDraftFilters(filterDefaults.defaultFilters);
+                      updateFilters(filterDefaults.defaultFilters);
                       setFilterDrawerOpen(false);
                     }}
                     defaultLabel={JSON.stringify(draftFilters) === JSON.stringify(filterDefaults.defaultFilters) ? "Default filter" : "Modified"}
@@ -841,7 +833,6 @@ function PostsFilterSidebar({
   filters,
   counts,
   onChange,
-  onApply,
   onReset,
   onSaveAsDefault,
   onResetToDefault,
@@ -854,7 +845,6 @@ function PostsFilterSidebar({
   filters: PostFilters;
   counts: Record<PlatformFilter, number>;
   onChange: (filters: PostFilters) => void;
-  onApply: () => void;
   onReset: () => void;
   onSaveAsDefault: () => void;
   onResetToDefault: () => void;
@@ -952,9 +942,6 @@ function PostsFilterSidebar({
       <div className="flex gap-2 border-t border-[var(--border)] pt-3">
         <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
           Reset
-        </button>
-        <button type="button" onClick={onApply} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
-          Apply
         </button>
       </div>
     </div>
