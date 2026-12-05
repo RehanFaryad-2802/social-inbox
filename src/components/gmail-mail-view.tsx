@@ -39,17 +39,19 @@ function messageDate(value: string) {
 
 export function GmailThreadRow({
   conversation,
+  isUnreadOverride = false,
   onOpen,
   onToggleStar,
   onToggleDone,
 }: {
   conversation: DmConversation;
+  isUnreadOverride?: boolean;
   onOpen: () => void;
   onToggleStar: () => void;
   onToggleDone: () => void;
 }) {
   const latest = conversation.latestMessage;
-  const unread = conversation.unreadCount > 0;
+  const unread = conversation.unreadCount > 0 || isUnreadOverride;
   const snippet = latest.snippet || latest.text;
 
   return (
@@ -145,7 +147,7 @@ export function GmailThreadView({
     "";
 
   return (
-    <section className="fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-slate-50 pt-[env(safe-area-inset-top)] md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:shadow-sm">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-sm">
       <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-3">
         <div className="flex items-center gap-2">
           <button
@@ -205,7 +207,7 @@ export function GmailThreadView({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3 sm:px-5">
+      <div className="min-h-0 flex-1 space-y-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
         {replies.map((message) => {
           const expanded = expandedMessages[message.id] ?? message.id === latestReplyId;
           const senderName = message.isMe ? "You" : message.senderName;
@@ -282,7 +284,7 @@ export function GmailThreadView({
           )}
         </div>
       )}
-      <footer className="shrink-0 border-t border-slate-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-3">
+      <footer className="shrink-0 border-t border-slate-200 bg-white p-3">
         {!composerOpen ? (
           <button
             type="button"
@@ -390,7 +392,7 @@ function SanitizedEmailBody({ htmlBody, text }: { htmlBody?: string; text: strin
   if (safeHtml !== null) {
     return (
       <div
-        className="max-w-full break-words text-sm text-slate-800 [&_a]:text-blue-700 [&_a]:underline [&_img]:max-w-full"
+        className="gmail-email-body max-w-full overflow-x-auto break-words text-sm text-slate-800 [&_a]:text-blue-700 [&_a]:underline [&_img]:h-auto [&_img]:max-w-full [&_pre]:h-auto [&_pre]:max-w-full [&_pre]:whitespace-pre-wrap [&_table]:h-auto [&_table]:max-w-full"
         dangerouslySetInnerHTML={{ __html: safeHtml }}
       />
     );

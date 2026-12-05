@@ -145,8 +145,8 @@ export default function ConversationChat({
   }
 
   return (
-    <section className="fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-white pt-[env(safe-area-inset-top)] md:static md:z-auto md:h-[min(75vh,800px)] md:min-h-[560px] md:overflow-hidden md:rounded-xl md:border md:border-slate-200 md:py-0 md:shadow-sm">
-      <header className="flex items-center gap-3 border-b border-slate-200 px-3 py-3">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-3 py-3">
         <button
           type="button"
           onClick={onBack}
@@ -192,7 +192,7 @@ export default function ConversationChat({
         </button>
       </header>
 
-      <div ref={messagesContainer} className="min-h-0 flex-1 overflow-y-auto bg-slate-50 px-3 py-1.5">
+      <div ref={messagesContainer} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-slate-50 px-3 py-1.5">
         {(hasOlder || conversation.messages.length > visibleMessages.length) && (
           <div className="pb-2 text-center">
             <button type="button" onClick={loadOlder} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600">
@@ -278,7 +278,7 @@ export default function ConversationChat({
         </p>
       )}
       <form
-        className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-3"
+        className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white p-3"
         onSubmit={(event) => {
           event.preventDefault();
           onSend();

@@ -83,6 +83,7 @@ function shortReason(reason: string) {
 
 type InboxRow =
   | { kind: "heading"; key: string; label: string; count: number }
+  | { kind: "group-heading"; key: string; label: string }
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
   | { kind: "conversation"; key: string; time: number; conversation: DmConversation };
 
@@ -195,6 +196,7 @@ export default function InboxPage() {
   const [cacheError, setCacheError] = useState("");
   const [selectedMessageKey, setSelectedMessageKey] = useState("");
   const [selectedConversationKey, setSelectedConversationKey] = useState<string | null>(null);
+  const [openedUnreadThreadKey, setOpenedUnreadThreadKey] = useState<string | null>(null);
   const [conversationCursors, setConversationCursors] = useState<Record<string, string | null>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
@@ -360,17 +362,35 @@ export default function InboxPage() {
       const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
       const result = await response.json() as InboxResponse & { error?: string };
       if (!response.ok) throw new Error(result.error || "Could not load conversation messages.");
-      setData((current) => current && ({
-        ...current,
-        messages: [
-          ...new Map(
-            [...current.messages, ...result.messages].map((message) => [
-              `${message.platform}:${message.id}`,
-              message,
-            ]),
-          ).values(),
-        ],
-      }));
+      setData((current) => {
+        if (!current) return current;
+        const currentMessages = new Map(
+          current.messages.map((message) => [`${message.platform}:${message.id}`, message]),
+        );
+        const loadedMessages = result.messages.map((message) => {
+          const existing = currentMessages.get(`${message.platform}:${message.id}`);
+          return existing
+            ? {
+                ...message,
+                isRead: existing.isRead ?? message.isRead,
+                isDone: existing.isDone ?? message.isDone,
+                isStarred: existing.isStarred ?? message.isStarred,
+                isReplied: existing.isReplied ?? message.isReplied,
+              }
+            : message;
+        });
+        return {
+          ...current,
+          messages: [
+            ...new Map(
+              [...current.messages, ...loadedMessages].map((message) => [
+                `${message.platform}:${message.id}`,
+                message,
+              ]),
+            ).values(),
+          ],
+        };
+      });
       setConversationCursors((current) => ({
         ...current,
         [conversation.key]: result.nextCursor ?? null,
@@ -381,7 +401,10 @@ export default function InboxPage() {
   }
 
   async function openConversation(conversation: DmConversation) {
+    const keepUnreadPosition = conversation.platform === "gmail" &&
+      (conversation.unreadCount > 0 || conversation.key === openedUnreadThreadKey);
     setSelectedConversationKey(conversation.key);
+    setOpenedUnreadThreadKey(keepUnreadPosition ? conversation.key : null);
     void loadConversationMessages(conversation);
     setSelectedMessageKey("");
     await markMessagesAsRead(conversation.messages);
@@ -693,6 +716,11 @@ export default function InboxPage() {
     () => allConversations.find((conversation) => conversation.key === selectedConversationKey),
     [allConversations, selectedConversationKey],
   );
+  const isUnreadInConversationList = useCallback(
+    (conversation: DmConversation) =>
+      conversation.unreadCount > 0 || conversation.key === openedUnreadThreadKey,
+    [openedUnreadThreadKey],
+  );
   const platformMessages = useMemo(
     () => allMessages.filter((message) => platformFilter === "all" || message.platform === platformFilter),
     [allMessages, platformFilter],
@@ -732,6 +760,8 @@ export default function InboxPage() {
           message.senderName.toLocaleLowerCase().includes(query) ||
           message.text.toLocaleLowerCase().includes(query)),
     ).sort((a, b) => {
+      const unreadDifference = Number(isUnreadMessage(b)) - Number(isUnreadMessage(a));
+      if (unreadDifference !== 0) return unreadDifference;
       const difference = messageTime(a) - messageTime(b);
       return sortOrder === "newest" ? -difference : difference;
     });
@@ -746,24 +776,55 @@ export default function InboxPage() {
           : statusFilter === "done"
             ? conversation.isDone
             : conversation.isStarred) &&
-        (readFilter === "all" || conversation.unreadCount > 0) &&
+        (readFilter === "all" || isUnreadInConversationList(conversation)) &&
         (cutoff === undefined || messageTime(conversation.latestMessage) >= cutoff) &&
         (!query || conversationSearchMatches(conversation, query)),
     ).sort((a, b) => {
+      const unreadDifference =
+        Number(isUnreadInConversationList(b)) - Number(isUnreadInConversationList(a));
+      if (unreadDifference !== 0) return unreadDifference;
       const difference = messageTime(a.latestMessage) - messageTime(b.latestMessage);
       return sortOrder === "newest" ? -difference : difference;
     });
-  }, [cutoff, platformConversations, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
+  }, [cutoff, isUnreadInConversationList, platformConversations, readFilter, searchQuery, sortOrder, statusFilter, typeFilter]);
+  const unreadComments = useMemo(
+    () => filtered.filter(isUnreadMessage),
+    [filtered],
+  );
+  const readComments = useMemo(
+    () => filtered.filter((message) => !isUnreadMessage(message)),
+    [filtered],
+  );
+  const unreadConversations = useMemo(
+    () => filteredConversations.filter(isUnreadInConversationList),
+    [filteredConversations, isUnreadInConversationList],
+  );
+  const readConversations = useMemo(
+    () => filteredConversations.filter((conversation) => !isUnreadInConversationList(conversation)),
+    [filteredConversations, isUnreadInConversationList],
+  );
   const rows = useMemo<InboxRow[]>(
     () => [
       ...(filtered.length > 0
         ? [
             { kind: "heading" as const, key: "comments-heading", label: "Comments", count: filtered.length },
-            ...filtered.map((message) => ({
+            ...(unreadComments.length > 0
+              ? [{ kind: "group-heading" as const, key: "comments-unread-heading", label: "Unread" }]
+              : []),
+            ...unreadComments.map((message) => ({
           kind: "comment" as const,
           key: `${message.platform}-${message.id}`,
           time: messageTime(message),
           message,
+            })),
+            ...(readComments.length > 0
+              ? [{ kind: "group-heading" as const, key: "comments-read-heading", label: "Earlier" }]
+              : []),
+            ...readComments.map((message) => ({
+              kind: "comment" as const,
+              key: `${message.platform}-${message.id}`,
+              time: messageTime(message),
+              message,
             })),
           ]
         : []),
@@ -775,21 +836,34 @@ export default function InboxPage() {
               label: "Direct Messages",
               count: filteredConversations.length,
             },
-            ...filteredConversations.map((conversation) => ({
+            ...(unreadConversations.length > 0
+              ? [{ kind: "group-heading" as const, key: "dms-unread-heading", label: "Unread" }]
+              : []),
+            ...unreadConversations.map((conversation) => ({
           kind: "conversation" as const,
           key: conversation.key,
           time: messageTime(conversation.latestMessage),
           conversation,
             })),
+            ...(readConversations.length > 0
+              ? [{ kind: "group-heading" as const, key: "dms-read-heading", label: "Earlier" }]
+              : []),
+            ...readConversations.map((conversation) => ({
+              kind: "conversation" as const,
+              key: conversation.key,
+              time: messageTime(conversation.latestMessage),
+              conversation,
+            })),
           ]
         : []),
     ],
-    [filtered, filteredConversations],
+    [filtered, filteredConversations, readComments, readConversations, unreadComments, unreadConversations],
   );
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => inboxListRef.current,
-    estimateSize: (index) => rows[index]?.kind === "heading" ? 36 : 132,
+    estimateSize: (index) =>
+      rows[index]?.kind === "heading" ? 36 : rows[index]?.kind === "group-heading" ? 28 : 132,
     overscan: 8,
   });
   const platformCounts = useMemo(() => ({
@@ -892,6 +966,7 @@ export default function InboxPage() {
     setDateFilter(nextFilters.date);
     setSortOrder(nextFilters.sort);
     setSelectedConversationKey(null);
+    setOpenedUnreadThreadKey(null);
     setSelectedMessageKey("");
   }
 
@@ -916,7 +991,10 @@ export default function InboxPage() {
       isSending: replying[conversation.key] ?? false,
       replyStatus: replyStatus[conversation.key] ?? "",
       stateError: stateActionError,
-      onBack: () => setSelectedConversationKey(null),
+      onBack: () => {
+        setSelectedConversationKey(null);
+        setOpenedUnreadThreadKey(null);
+      },
       onReplyTextChange: (text: string) => {
         setReplyText((current) => ({ ...current, [conversation.key]: text }));
         setReplyStatus((current) => ({ ...current, [conversation.key]: "" }));
@@ -951,6 +1029,31 @@ export default function InboxPage() {
         hasOlder={Boolean(conversationCursors[conversation.key])}
         onLoadOlder={() => void loadOlderConversation(conversation)}
       />
+    );
+  }
+
+  function renderConversationRow(conversation: DmConversation) {
+    const rowProps = {
+      conversation,
+      onOpen: () => void openConversation(conversation),
+      onToggleStar: () => void updateConversationState(
+        conversation,
+        conversation.isStarred ? "unstar" : "star",
+      ),
+      onToggleDone: () => void updateConversationState(
+        conversation,
+        conversation.isDone ? "undone" : "done",
+      ),
+    };
+
+    return conversation.platform === "gmail" ? (
+      <GmailThreadRow
+        key={conversation.key}
+        {...rowProps}
+        isUnreadOverride={conversation.key === openedUnreadThreadKey}
+      />
+    ) : (
+      <ConversationRow key={conversation.key} {...rowProps} />
     );
   }
 
@@ -1031,9 +1134,9 @@ export default function InboxPage() {
   }
 
   return (
-    <main ref={inboxListRef} className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-x-clip overflow-y-auto overscroll-contain bg-[var(--background)] pb-16 text-[var(--foreground)] sm:pb-0">
-      <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
-        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+    <main className="inbox-screen flex h-full min-h-0 flex-col overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-1 flex-col px-2 py-2 sm:px-3 sm:py-3">
+        <div className="mb-2 flex min-w-0 shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2">
             <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">
               Inbox{unreadCount > 0 && <span className="ml-1.5 text-sm font-semibold text-[var(--muted)]">({unreadCount})</span>}
@@ -1185,8 +1288,8 @@ export default function InboxPage() {
           </p>
         )}
 
-        <div className="grid gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
-          <aside className="hidden self-start md:sticky md:top-2 md:block">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="hidden h-full min-h-0 overflow-y-auto overscroll-contain md:block">
             <InboxFilterSidebar
               filters={draftFilters}
               platformCounts={platformCounts}
@@ -1204,20 +1307,20 @@ export default function InboxPage() {
             />
           </aside>
 
-          <section className="min-w-0">
+          <section className="flex min-h-0 min-w-0 flex-col">
             {platformFilter === "tiktok" && (
               <div className="mb-3"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
             )}
             {!loading && platformFilter === "all" && data?.connected.length === 0 && allMessages.length === 0 ? (
               <ConnectAccountsEmptyState destination="inbox" />
             ) : typeFilter === "dm" ? (
-              <div className="grid gap-3 md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
+              <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
                 <section
-                  className={`space-y-4 md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${
-                    activeConversation ? "hidden md:block" : ""
+                  className={`flex min-h-0 min-w-0 flex-col gap-3 md:rounded-xl md:border md:border-slate-200 md:bg-white md:p-3 ${
+                    activeConversation ? "hidden md:flex" : ""
                   }`}
                 >
-                  <label className="relative block">
+                  <label className="relative block shrink-0">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       ref={searchInputRef}
@@ -1229,55 +1332,43 @@ export default function InboxPage() {
                       className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
                     />
                   </label>
-                  {loading && allMessages.length === 0 && (
-                    <div className="space-y-3" aria-label="Loading conversations">
-                      {[1, 2, 3].map((item) => (
-                        <div key={item} className="h-16 animate-pulse rounded-xl bg-slate-100" />
-                      ))}
-                    </div>
-                  )}
-                  {filteredConversations.map((conversation) => conversation.platform === "gmail" ? (
-                    <GmailThreadRow
-                      key={conversation.key}
-                      conversation={conversation}
-                      onOpen={() => void openConversation(conversation)}
-                      onToggleStar={() => void updateConversationState(
-                        conversation,
-                        conversation.isStarred ? "unstar" : "star",
-                      )}
-                      onToggleDone={() => void updateConversationState(
-                        conversation,
-                        conversation.isDone ? "undone" : "done",
-                      )}
-                    />
-                  ) : (
-                    <ConversationRow
-                      key={conversation.key}
-                      conversation={conversation}
-                      onOpen={() => void openConversation(conversation)}
-                      onToggleStar={() => void updateConversationState(
-                        conversation,
-                        conversation.isStarred ? "unstar" : "star",
-                      )}
-                      onToggleDone={() => void updateConversationState(
-                        conversation,
-                        conversation.isDone ? "undone" : "done",
-                      )}
-                    />
-                  ))}
-                  {!loading && filteredConversations.length === 0 && (
-                    <div className="rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center">
-                      <p className="text-sm font-semibold text-slate-700">{emptyStateTitle}</p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {noItemsForSelectedType
-                          ? "Try another message type or platform filter."
-                          : "Try another filter or connect a messaging account."}
+                  <div
+                    ref={inboxListRef}
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                  >
+                    {loading && allMessages.length === 0 && (
+                      <div className="space-y-3" aria-label="Loading conversations">
+                        {[1, 2, 3].map((item) => (
+                          <div key={item} className="h-16 animate-pulse rounded-xl bg-slate-100" />
+                        ))}
+                      </div>
+                    )}
+                    {unreadConversations.length > 0 && (
+                      <p className="bg-[var(--surface)] px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-[var(--muted)]">
+                        Unread
                       </p>
-                      <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
-                        Manage connections
-                      </Link>
-                    </div>
-                  )}
+                    )}
+                    {unreadConversations.map(renderConversationRow)}
+                    {readConversations.length > 0 && (
+                      <p className="bg-[var(--surface)] px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-[var(--muted)]">
+                        Earlier
+                      </p>
+                    )}
+                    {readConversations.map(renderConversationRow)}
+                    {!loading && filteredConversations.length === 0 && (
+                      <div className="rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center">
+                        <p className="text-sm font-semibold text-slate-700">{emptyStateTitle}</p>
+                        <p className="mt-1 text-sm text-slate-500">
+                          {noItemsForSelectedType
+                            ? "Try another message type or platform filter."
+                            : "Try another filter or connect a messaging account."}
+                        </p>
+                        <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
+                          Manage connections
+                        </Link>
+                      </div>
+                    )}
+                  </div>
                 </section>
                 {activeConversation ? renderConversationDetail(activeConversation) : (
                   <div className="hidden min-h-[560px] place-items-center rounded-xl border border-slate-200 bg-white text-sm text-slate-500 md:grid">
@@ -1289,12 +1380,12 @@ export default function InboxPage() {
               renderConversationDetail(activeConversation)
             ) : (
               <>
-            <div className="mb-3 grid grid-cols-3 gap-3">
+            <div className="mb-3 grid shrink-0 grid-cols-3 gap-3">
               <Stat label="Today" value={todayCount} />
               <Stat label="Unread" value={unreadCount} />
               <Stat label="Replied" value={repliedCount} />
             </div>
-            <label className="relative mb-3 block">
+            <label className="relative mb-3 block shrink-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 ref={searchInputRef}
@@ -1306,12 +1397,15 @@ export default function InboxPage() {
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
               />
             </label>
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex shrink-0 items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--foreground)]">
                 Messages <span className="ml-1 text-xs font-normal text-[var(--muted)]">{filtered.length + filteredConversations.length}</span>
               </h2>
             </div>
-            <div className="min-h-[320px] overflow-visible">
+            <div
+              ref={inboxListRef}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            >
               {loading && allMessages.length === 0 && (
                 <div className="space-y-3" aria-label="Loading inbox">
                   {[1, 2, 3].map((item) => (
@@ -1357,6 +1451,21 @@ export default function InboxPage() {
                     </div>
                   );
                 }
+                if (row.kind === "group-heading") {
+                  return (
+                    <div
+                      key={row.key}
+                      ref={rowVirtualizer.measureElement}
+                      data-index={virtualRow.index}
+                      className="pb-2"
+                      style={virtualStyle}
+                    >
+                      <p className="border-b border-[var(--border)] pb-1 text-[11px] font-bold uppercase tracking-wide text-[var(--muted)]">
+                        {row.label}
+                      </p>
+                    </div>
+                  );
+                }
                 if (row.kind === "conversation") {
                   const conversation = row.conversation;
                   return (
@@ -1367,33 +1476,7 @@ export default function InboxPage() {
                       className="pb-4"
                       style={virtualStyle}
                     >
-                      {conversation.platform === "gmail" ? (
-                        <GmailThreadRow
-                          conversation={conversation}
-                          onOpen={() => void openConversation(conversation)}
-                          onToggleStar={() => void updateConversationState(
-                            conversation,
-                            conversation.isStarred ? "unstar" : "star",
-                          )}
-                          onToggleDone={() => void updateConversationState(
-                            conversation,
-                            conversation.isDone ? "undone" : "done",
-                          )}
-                        />
-                      ) : (
-                        <ConversationRow
-                          conversation={conversation}
-                          onOpen={() => void openConversation(conversation)}
-                          onToggleStar={() => void updateConversationState(
-                            conversation,
-                            conversation.isStarred ? "unstar" : "star",
-                          )}
-                          onToggleDone={() => void updateConversationState(
-                            conversation,
-                            conversation.isDone ? "undone" : "done",
-                          )}
-                        />
-                      )}
+                      {renderConversationRow(conversation)}
                     </div>
                   );
                 }
@@ -1808,11 +1891,6 @@ export default function InboxPage() {
           </aside>
         </>
       )}
-      <footer className="mx-auto flex w-full max-w-6xl gap-4 px-4 pb-6 text-xs text-slate-500">
-        <Link href="/privacy" className="hover:text-slate-900">Privacy Policy</Link>
-        <Link href="/terms" className="hover:text-slate-900">Terms of Service</Link>
-        <Link href="/data-deletion" className="hover:text-slate-900">Data Deletion</Link>
-      </footer>
     </main>
   );
 }
@@ -1913,29 +1991,39 @@ function InboxFilterSidebar({
           <p role="status" className="mt-2 break-words text-[11px] text-amber-700">{defaultError}</p>
         ) : null}
       </div>
-      <label className="mb-3 block text-xs font-semibold text-[var(--muted)]">
-        Date
-        <select
-          value={filters.date}
-          onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
-          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
-        >
-          {dateFilters.map((filter) => (
-            <option key={filter.value} value={filter.value}>{filter.label}</option>
-          ))}
-        </select>
-      </label>
-      <label className="mb-4 block text-xs font-semibold text-[var(--muted)]">
-        Sort
-        <select
-          value={filters.sort}
-          onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
-          className="mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm text-[var(--foreground)]"
-        >
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
-        </select>
-      </label>
+      <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+        <h3 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
+          Date
+        </h3>
+        <label className="block text-xs font-semibold text-[var(--muted)]">
+          <span className="sr-only">Date</span>
+          <select
+            value={filters.date}
+            onChange={(event) => onChange({ ...filters, date: event.target.value as DateFilter })}
+            className="block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-sm text-[var(--foreground)]"
+          >
+            {dateFilters.map((filter) => (
+              <option key={filter.value} value={filter.value}>{filter.label}</option>
+            ))}
+          </select>
+        </label>
+      </section>
+      <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+        <h3 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
+          Sort
+        </h3>
+        <label className="block text-xs font-semibold text-[var(--muted)]">
+          <span className="sr-only">Sort</span>
+          <select
+            value={filters.sort}
+            onChange={(event) => onChange({ ...filters, sort: event.target.value as SortOrder })}
+            className="block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-sm text-[var(--foreground)]"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
+        </label>
+      </section>
       <div className="flex gap-2 border-t border-[var(--border)] pt-3">
         <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
           Reset
@@ -1959,18 +2047,21 @@ function FilterGroup<T extends string>({
   onSelect: (filter: T) => void;
 }) {
   return (
-    <section>
-      <h2 className="mb-2 px-2 text-xs font-bold uppercase tracking-wide text-slate-400">{title}</h2>
-      <div className="space-y-1">
+    <section className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+      <h2 className="mb-2 border-b border-[var(--border)] pb-2 text-xs font-bold uppercase tracking-wide text-[var(--foreground)]">
+        {title}
+      </h2>
+      <div className="space-y-1.5">
         {filters.map((filter) => (
           <button
             key={filter}
             type="button"
             onClick={() => onSelect(filter)}
-            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium ${selected === filter ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+            aria-pressed={selected === filter}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${selected === filter ? "bg-slate-950 text-white" : "text-[var(--foreground)] hover:bg-[var(--surface-muted)]"}`}
           >
             <span>{formatFilterLabel(filter, title)}</span>
-            <span className={`rounded-full px-2 py-0.5 text-xs ${selected === filter ? "bg-white/15" : "bg-slate-100 text-slate-500"}`}>{counts[filter]}</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs ${selected === filter ? "bg-white/15 text-white" : "bg-[var(--surface-muted)] text-[var(--muted)]"}`}>{counts[filter]}</span>
           </button>
         ))}
       </div>

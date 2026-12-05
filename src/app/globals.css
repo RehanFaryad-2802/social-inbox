@@ -98,6 +98,11 @@ body {
   overflow-x: hidden;
 }
 
+html:has(.inbox-screen),
+body:has(.inbox-screen) {
+  overflow: hidden;
+}
+
 :root .bg-slate-50 {
   background-color: var(--background);
 }
@@ -106,6 +111,37 @@ body {
   min-height: calc(100vh - 52px);
   padding-bottom: calc(72px + env(safe-area-inset-bottom));
   overflow-x: clip;
+}
+
+.app-page-content:has(> main.inbox-screen) {
+  height: calc(100dvh - 52px - 56px - env(safe-area-inset-bottom));
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.gmail-email-body {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gmail-email-body img,
+.gmail-email-body table,
+.gmail-email-body pre {
+  max-width: 100%;
+  height: auto;
+}
+
+.gmail-email-body *,
+.gmail-email-body a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gmail-email-body pre {
+  white-space: pre-wrap;
 }
 
 .app-bottom-nav {
