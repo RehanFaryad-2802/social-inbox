@@ -49,7 +49,7 @@ type SettingsSummary = {
   error?: string;
 };
 
-const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok"];
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok", "gmail"];
 
 function ConnectionCallbackError() {
   const searchParams = useSearchParams();
@@ -171,6 +171,7 @@ export default function ProfilePage() {
       facebook: "/api/connect/facebook",
       instagram: "/api/connect/facebook",
       tiktok: "/api/connect/tiktok",
+      gmail: "/api/connect/google?platform=gmail",
     };
     window.location.assign(routes[platform]);
   }

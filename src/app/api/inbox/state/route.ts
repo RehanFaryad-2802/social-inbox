@@ -1,7 +1,11 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
+import { markConnectedAccountExpired } from "@/lib/connected-accounts";
+import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getAccounts } from "@/lib/platforms/accounts";
+import { platforms as adapters } from "@/lib/platforms";
 import type { PlatformName } from "@/lib/platforms/types";
 
 type MessageRef = {
@@ -11,7 +15,7 @@ type MessageRef = {
 
 type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 
-const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "gmail"];
 
 function isMessageRef(value: unknown): value is MessageRef {
   if (!value || typeof value !== "object") return false;
@@ -104,6 +108,46 @@ export async function POST(request: Request) {
           updated_at: new Date().toISOString(),
         };
       });
+
+      if (platform === "gmail" && action === "read") {
+        let accountForFailure: Awaited<ReturnType<typeof getAccounts>>[number] | undefined;
+        try {
+          const accounts = await getAccounts(session.user.id, "gmail");
+          for (const item of platformItems) {
+            const separator = item.id.indexOf(":");
+            const accountId = separator > 0 ? item.id.slice(0, separator) : "";
+            const threadId = separator > 0 ? item.id.slice(separator + 1) : "";
+            const account = accounts.find(
+              (candidate) => candidate.providerAccountId === accountId,
+            );
+            if (!account || !threadId) {
+              throw new Error("The Gmail thread account could not be identified.");
+            }
+            if (!adapters.gmail.markRead) {
+              throw new Error("Gmail read status is not available.");
+            }
+            accountForFailure = account;
+            await adapters.gmail.markRead(account, threadId);
+          }
+        } catch (error) {
+          if (
+            error instanceof GoogleReconnectRequiredError &&
+            error.tokenExpired &&
+            accountForFailure
+          ) {
+            await markConnectedAccountExpired({
+              userId: accountForFailure.userId,
+              platform: "gmail",
+              providerAccountId: accountForFailure.providerAccountId,
+              message: error.message,
+            });
+          }
+          return NextResponse.json(
+            { error: error instanceof Error ? error.message : "Could not mark the Gmail thread as read." },
+            { status: 502 },
+          );
+        }
+      }
 
       const { error } = await supabase
         .from("inbox_message_state")

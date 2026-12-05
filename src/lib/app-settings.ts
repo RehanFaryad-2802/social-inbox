@@ -11,7 +11,7 @@ export type SavedPostFilters = {
   unreadCommentsOnly: boolean;
 };
 export type SavedInboxFilters = {
-  platform: "all" | "youtube" | "facebook" | "instagram";
+  platform: "all" | "youtube" | "facebook" | "instagram" | "gmail";
   type: "all" | "comment" | "dm";
   read: "all" | "unread";
   status: "inbox" | "starred" | "done";
@@ -63,7 +63,7 @@ function isSavedPostFilters(value: unknown): value is SavedPostFilters {
 function isSavedInboxFilters(value: unknown): value is SavedInboxFilters {
   if (!isRecord(value)) return false;
   return (
-    ["all", "youtube", "facebook", "instagram"].includes(String(value.platform)) &&
+    ["all", "youtube", "facebook", "instagram", "gmail"].includes(String(value.platform)) &&
     ["all", "comment", "dm"].includes(String(value.type)) &&
     ["all", "unread"].includes(String(value.read)) &&
     ["inbox", "starred", "done"].includes(String(value.status)) &&

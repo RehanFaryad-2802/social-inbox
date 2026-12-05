@@ -28,6 +28,13 @@ export default function PlatformIcon({
       </span>
     );
   }
+  if (platform === "gmail") {
+    return (
+      <span className={`${className} inline-flex items-center justify-center rounded-full bg-red-600 text-[9px] font-bold text-white`}>
+        G
+      </span>
+    );
+  }
   return (
     <span className={`${className} inline-flex items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white`}>
       f

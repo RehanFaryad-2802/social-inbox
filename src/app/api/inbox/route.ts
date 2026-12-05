@@ -64,18 +64,21 @@ function simpleError(error: unknown) {
 function conversationKey(message: InboxMessage) {
   const target = message.replyTarget?.id ?? "";
   const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
-  const identity = recipientId || message.link || message.senderName.toLocaleLowerCase();
+  const identity = message.platform === "gmail"
+    ? `${message.replyTarget?.kind === "gmail-dm" ? message.replyTarget.accountId : ""}:${target}`
+    : recipientId || message.link || message.senderName.toLocaleLowerCase();
   return `${message.platform}:${identity}`;
 }
 
 const jobs: Array<{
   platform: PlatformName;
-  accountPlatform: "google" | "facebook" | "instagram" | "tiktok";
+  accountPlatform: "google" | "facebook" | "instagram" | "tiktok" | "gmail";
 }> = [
   { platform: "youtube", accountPlatform: "google" },
   { platform: "facebook", accountPlatform: "facebook" },
   { platform: "instagram", accountPlatform: "instagram" },
   { platform: "tiktok", accountPlatform: "tiktok" },
+  { platform: "gmail", accountPlatform: "gmail" },
 ];
 
 function getAccountStatus(
@@ -90,7 +93,11 @@ function getAccountStatus(
       account.expiresAt <= Math.floor(Date.now() / 1000)) ||
     (platform === "tiktok" &&
       typeof account.metadata.refreshTokenExpiresAt === "number" &&
-      account.metadata.refreshTokenExpiresAt <= Math.floor(Date.now() / 1000))
+      account.metadata.refreshTokenExpiresAt <= Math.floor(Date.now() / 1000)) ||
+    (platform === "gmail" &&
+      !account.refreshToken &&
+      account.expiresAt !== undefined &&
+      account.expiresAt <= Math.floor(Date.now() / 1000))
   ) {
     return {
       status: "token_expired",
@@ -122,18 +129,30 @@ async function markExpiredToken(
   account: AccountContext,
   error: unknown,
 ) {
-  if (
-    platform === "youtube" ||
-    !(error instanceof MetaGraphApiError) ||
-    error.code !== 190
+  let accountPlatform: "google" | "facebook" | "instagram" | "tiktok" | "gmail";
+  if (error instanceof GoogleReconnectRequiredError && error.tokenExpired) {
+    if (
+      (platform === "youtube" && error.accountPlatform === "google") ||
+      (platform === "gmail" && error.accountPlatform === "gmail")
+    ) {
+      accountPlatform = platform === "youtube" ? "google" : "gmail";
+    } else {
+      return false;
+    }
+  } else if (
+    (platform === "facebook" || platform === "instagram") &&
+    error instanceof MetaGraphApiError &&
+    error.code === 190
   ) {
+    accountPlatform = platform;
+  } else {
     return false;
   }
 
   try {
     await markConnectedAccountExpired({
       userId: account.userId,
-      platform,
+      platform: accountPlatform,
       providerAccountId: account.providerAccountId,
       message: error.message,
     });
@@ -156,7 +175,9 @@ async function applyMessageStates(userId: string, messages: InboxMessage[]) {
     );
     for (const message of messages) {
       const state = stateByMessage.get(`${message.platform}:${message.id}`);
-      message.isRead = state?.is_read ?? false;
+      message.isRead = message.platform === "gmail"
+        ? Boolean(message.isRead || state?.is_read)
+        : state?.is_read ?? false;
       message.isDone = state?.is_done ?? false;
       message.isStarred = state?.is_starred ?? false;
       message.isReplied = state?.is_replied ?? false;
@@ -164,7 +185,7 @@ async function applyMessageStates(userId: string, messages: InboxMessage[]) {
     return undefined;
   } catch (error) {
     for (const message of messages) {
-      message.isRead = false;
+      if (message.platform !== "gmail") message.isRead = false;
       message.isDone = false;
       message.isStarred = false;
       message.isReplied = false;
@@ -185,6 +206,31 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
       return;
     }
     if (accounts.length === 0) return;
+    if (platform === "gmail") {
+      if (commentsOnly) return;
+      try {
+        const dms = (
+          await Promise.all(
+            accounts.map((account) => platforms.gmail.fetchMessages(account)),
+          )
+        ).flat();
+        await writeCachedItems(
+          userId,
+          "gmail",
+          "dms",
+          dms.map((message) => ({
+            id: message.id,
+            sortTime: message.time,
+            data: message,
+          })),
+        );
+        await writeCacheSync(userId, "gmail", "dms", null);
+      } catch (error) {
+        console.error("Background Gmail inbox refresh failed:", error);
+        for (const account of accounts) await markExpiredToken("gmail", account, error);
+      }
+      return;
+    }
     for (const account of accounts) {
       try {
         const adapter = platforms[platform];
@@ -289,6 +335,7 @@ export async function GET(request: Request) {
     facebook: { status: "not_connected" },
     instagram: { status: "not_connected" },
     tiktok: { status: "not_connected" },
+    gmail: { status: "not_connected" },
   };
   if (pageSettingsError) {
     errors.push({
@@ -357,15 +404,27 @@ export async function GET(request: Request) {
         readCacheSync(userId, "comments"),
         commentsOnly ? Promise.resolve([]) : readCacheSync(userId, "dms"),
       ]);
-      const connectedFromCache = [...new Set(commentSync.map((row) => row.platform))];
+      const connectedFromCache = [...new Set([
+        ...commentSync.map((row) => row.platform),
+        ...(!commentsOnly
+          ? dmSync.filter((row) => row.platform === "gmail").map((row) => row.platform)
+          : []),
+      ])];
       const hasDmSyncForConnectedPlatforms = connectedFromCache
-        .filter((platform) => platform === "facebook" || platform === "instagram")
+        .filter((platform) =>
+          platform === "facebook" || platform === "instagram" || platform === "gmail",
+        )
         .every((platform) => dmSync.some((row) => row.platform === platform));
+      const platformStatuses = await loadPlatformStatuses(userId);
+      const gmailNeedsInitialSync = !commentsOnly &&
+        platformStatuses.gmail.status === "connected" &&
+        !dmSync.some((row) => row.platform === "gmail");
       const hasEnoughSync = dmsOnly
-        ? dmSync.length > 0
-        : commentSync.length > 0 && (commentsOnly || hasDmSyncForConnectedPlatforms);
+        ? dmSync.length > 0 && !gmailNeedsInitialSync
+        : (commentSync.length > 0 || (!commentsOnly && dmSync.some((row) => row.platform === "gmail"))) &&
+          (commentsOnly || hasDmSyncForConnectedPlatforms) &&
+          !gmailNeedsInitialSync;
       if (hasEnoughSync) {
-        const platformStatuses = await loadPlatformStatuses(userId);
         const cachedErrors = (Object.entries(platformStatuses) as [PlatformName, PlatformStatus][])
           .filter(([, state]) => state.status === "token_expired")
           .map(([platform, state]) => ({
@@ -464,6 +523,28 @@ export async function GET(request: Request) {
       const adapter = platforms[platform];
       platformStatuses[platform] = getAccountStatus(accounts[0], platform);
       for (const account of accounts) {
+        if (platform === "gmail") {
+          if (commentsOnly) continue;
+          try {
+            messages.push(...(await adapter.fetchMessages(account)));
+          } catch (error) {
+            const expired = await markExpiredToken(platform, account, error);
+            addSavedFallback(platform, "dms", simpleError(error));
+            if (expired) {
+              platformStatuses[platform] = {
+                status: "token_expired",
+                message: simpleError(error),
+              };
+            }
+            errors.push({
+              platform,
+              message: simpleError(error),
+              reconnect:
+                error instanceof GoogleReconnectRequiredError && error.tokenExpired,
+            });
+          }
+          continue;
+        }
         if (commentsOnly || !adapter.fetchDirectMessages) {
           try {
             messages.push(...(await adapter.fetchMessages(account)));
@@ -558,6 +639,17 @@ export async function GET(request: Request) {
   ).length;
   try {
     await Promise.all(connected.filter((platform) => !fallbacks[platform]).map(async (platform) => {
+      if (platform === "gmail") {
+        if (commentsOnly) return;
+        const platformDms = messages
+          .filter((message) => message.platform === platform && message.type === "dm")
+          .map((message) => ({ id: message.id, sortTime: message.time, data: message }));
+        await Promise.all([
+          writeCachedItems(userId, platform, "dms", platformDms),
+          writeCacheSync(userId, platform, "dms", null),
+        ]);
+        return;
+      }
       const platformComments = messages
         .filter((message) => message.platform === platform && message.type === "comment")
         .map((message) => ({

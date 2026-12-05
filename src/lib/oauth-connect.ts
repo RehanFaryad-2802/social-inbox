@@ -14,6 +14,7 @@ type Provider = "google" | "facebook";
 
 type OAuthState = {
   provider: Provider;
+  connectedPlatform?: "google" | "gmail";
   userId: string;
   nonce: string;
   expiresAt: number;
@@ -50,6 +51,10 @@ function verifyState(value: string): OAuthState | null {
     const state = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as OAuthState;
     if (
       (state.provider !== "google" && state.provider !== "facebook") ||
+      (state.connectedPlatform !== undefined &&
+        state.connectedPlatform !== "google" &&
+        state.connectedPlatform !== "gmail") ||
+      (state.connectedPlatform === "gmail" && state.provider !== "google") ||
       typeof state.userId !== "string" ||
       typeof state.nonce !== "string" ||
       typeof state.expiresAt !== "number" ||
@@ -94,9 +99,17 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
   }
 
   const baseUrl = getBaseUrl(request);
+  const requestedPlatform = request.nextUrl.searchParams.get("platform");
+  if (requestedPlatform && (provider !== "google" || requestedPlatform !== "gmail")) {
+    return NextResponse.json({ error: "That Google account type is not supported." }, { status: 400 });
+  }
+  const connectedPlatform = provider === "google"
+    ? requestedPlatform === "gmail" ? "gmail" : "google"
+    : undefined;
   const nonce = randomBytes(32).toString("base64url");
   const state: OAuthState = {
     provider,
+    connectedPlatform,
     userId: session.user.id,
     nonce,
     expiresAt: Date.now() + 10 * 60 * 1000,
@@ -132,11 +145,16 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
 
   if (provider === "google") {
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+      if (connectedPlatform === "gmail") {
+        const profileUrl = new URL("/profile", baseUrl);
+        profileUrl.searchParams.set("connectionError", "Google OAuth credentials are missing.");
+        return NextResponse.redirect(profileUrl);
+      }
       return NextResponse.json({ error: "Google OAuth credentials are missing." }, { status: 503 });
     }
     authorizationUrl.searchParams.set(
       "scope",
-      "openid email profile https://www.googleapis.com/auth/youtube.force-ssl",
+      "openid email profile https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/gmail.modify",
     );
     authorizationUrl.searchParams.set("access_type", "offline");
     authorizationUrl.searchParams.set("prompt", "consent");
@@ -185,6 +203,7 @@ async function exchangeCode(
   scopes: string[];
   providerAccountId: string;
   accountName: string;
+  accountEmail?: string;
   instagramAccountName?: string;
   instagramAccountId?: string;
 }> {
@@ -224,6 +243,7 @@ async function exchangeCode(
       scopes: typeof token.scope === "string" ? token.scope.split(/\s+/).filter(Boolean) : [],
       providerAccountId: String(profile.id),
       accountName: profile.name || profile.email || "Google account",
+      accountEmail: typeof profile.email === "string" ? profile.email : undefined,
     };
   }
 
@@ -338,6 +358,14 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
     });
     return response;
   };
+  const callbackError = (message: string, status: number) => {
+    if (state?.connectedPlatform === "gmail") {
+      const profileUrl = new URL("/profile", baseUrl);
+      profileUrl.searchParams.set("connectionError", safeErrorMessage(message));
+      return clearCookie(NextResponse.redirect(profileUrl));
+    }
+    return clearCookie(NextResponse.json({ error: message }, { status }));
+  };
 
   if (!state || state.provider !== provider || state.nonce !== stateFromProvider) {
     console.error("[oauth-connect] invalid state", { provider, stateValid: Boolean(state) });
@@ -354,9 +382,7 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
       stateUserHash: userHash(state.userId),
       matches: false,
     });
-    return clearCookie(
-      NextResponse.json({ error: "Your sign-in changed. Please start the connection again." }, { status: 401 }),
-    );
+    return callbackError("Your sign-in changed. Please start the connection again.", 401);
   }
   console.info("[oauth-connect] session ownership", {
     provider,
@@ -373,32 +399,43 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
         request.nextUrl.searchParams.get("error_description") || providerError,
       ),
     });
-    return clearCookie(
-      NextResponse.json(
-        { error: request.nextUrl.searchParams.get("error_description") || "The provider denied access." },
-        { status: 400 },
+    return callbackError(
+      safeErrorMessage(
+        request.nextUrl.searchParams.get("error_description") || "The provider denied access.",
       ),
+      400,
     );
   }
 
   const code = request.nextUrl.searchParams.get("code");
   if (!code) {
-    return clearCookie(
-      NextResponse.json({ error: "The provider did not return an authorization code." }, { status: 400 }),
-    );
+    return callbackError("The provider did not return an authorization code.", 400);
   }
 
   try {
     const account = await exchangeCode(provider, code, getCallbackUrl(provider, baseUrl));
+    const savedPlatform = state.connectedPlatform || provider;
+    if (
+      savedPlatform === "gmail" &&
+      !account.scopes.includes("https://www.googleapis.com/auth/gmail.modify")
+    ) {
+      throw new Error("Google did not grant the Gmail modify permission. Reconnect Gmail and approve it.");
+    }
     await saveConnectedAccount({
       userId: state.userId,
-      platform: provider,
+      platform: savedPlatform,
       providerAccountId: account.providerAccountId,
       accessToken: account.accessToken,
       refreshToken: account.refreshToken,
       expiresAt: account.expiresAt,
       scopes: account.scopes,
-      metadata: { accountName: account.accountName },
+      metadata: {
+        accountName:
+          savedPlatform === "gmail"
+            ? account.accountEmail || account.accountName
+            : account.accountName,
+        ...(account.accountEmail ? { accountEmail: account.accountEmail } : {}),
+      },
     });
 
     if (provider === "facebook") {
@@ -429,7 +466,7 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
       .from("connected_accounts")
       .select("user_id")
       .eq("user_id", state.userId)
-      .eq("platform", provider)
+      .eq("platform", savedPlatform)
       .eq("provider_account_id", account.providerAccountId)
       .maybeSingle();
     if (saveCheckError) throw new Error(`Could not verify the saved account: ${saveCheckError.message}`);
@@ -444,17 +481,16 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
       throw new Error("The connected account was not saved for the current signed-in user.");
     }
 
-    return clearCookie(NextResponse.redirect(new URL("/", baseUrl)));
+    return clearCookie(
+      NextResponse.redirect(
+        new URL(savedPlatform === "gmail" ? "/profile#profile-connections" : "/", baseUrl),
+      ),
+    );
   } catch (error) {
     console.error("[oauth-connect] callback failed", {
       provider,
       message: safeErrorMessage(error),
     });
-    return clearCookie(
-      NextResponse.json(
-        { error: safeErrorMessage(error) },
-        { status: 502 },
-      ),
-    );
+    return callbackError(safeErrorMessage(error), 502);
   }
 }

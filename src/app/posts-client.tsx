@@ -34,7 +34,7 @@ type InboxResponse = {
   nextCursor?: string | null;
 };
 
-type PlatformFilter = "all" | PlatformName;
+type PlatformFilter = "all" | Exclude<PlatformName, "gmail">;
 type PostTypeFilter = "all" | "video" | "image" | "text";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";

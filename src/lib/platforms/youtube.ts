@@ -66,7 +66,7 @@ async function youtubeRequest(
   let response = await send(await getGoogleAccessToken(context));
   if (response.status === 401) {
     response = await send(await getGoogleAccessToken(context, true));
-    if (response.status === 401) throw new GoogleReconnectRequiredError();
+    if (response.status === 401) throw new GoogleReconnectRequiredError("google");
   }
   return response;
 }

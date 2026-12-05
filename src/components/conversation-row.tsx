@@ -16,9 +16,11 @@ export default function ConversationRow({
   onToggleStar: () => void;
   onToggleDone: () => void;
 }) {
-  const preview = conversation.latestMessage.senderName === "You"
-    ? `You: ${conversation.latestMessage.text}`
-    : conversation.latestMessage.text;
+  const preview = conversation.latestMessage.subject
+    ? `${conversation.latestMessage.subject} · ${conversation.latestMessage.snippet || conversation.latestMessage.text}`
+    : conversation.latestMessage.senderName === "You"
+      ? `You: ${conversation.latestMessage.text}`
+      : conversation.latestMessage.text;
 
   return (
     <article className={`flex items-center gap-2 rounded-xl border bg-white p-2.5 shadow-sm ${conversation.unreadCount ? "border-slate-300" : "border-slate-200"}`}>

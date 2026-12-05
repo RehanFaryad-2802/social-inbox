@@ -71,7 +71,24 @@ export default function ConversationChat({
 }: ConversationChatProps) {
   const messagesContainer = useRef<HTMLDivElement>(null);
   const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
-  const visibleMessages = conversation.messages.slice(-visibleCount);
+  const chatMessages = conversation.platform === "gmail"
+    ? conversation.messages.flatMap((message) =>
+        message.replies?.length
+          ? message.replies.map((reply) => ({
+              ...message,
+              id: reply.id,
+              senderName: reply.isMe ? "You" : reply.senderName,
+              senderPhoto: reply.senderPhoto,
+              text: reply.text,
+              time: reply.time,
+              replies: undefined,
+            }))
+          : [message],
+      )
+    : conversation.messages;
+  const visibleMessages = conversation.platform === "gmail"
+    ? chatMessages
+    : chatMessages.slice(-visibleCount);
   const dateGroups = visibleMessages.reduce<Array<{
     label: string;
     items: Array<{ message: InboxMessage; index: number }>;
@@ -144,8 +161,15 @@ export default function ConversationChat({
             <h2 className="truncate text-sm font-semibold text-slate-900">{conversation.senderName}</h2>
             <PlatformIcon platform={conversation.platform} />
           </div>
+          {conversation.latestMessage.subject && (
+            <p className="truncate text-xs text-slate-500">
+              {conversation.latestMessage.subject}
+            </p>
+          )}
           <p className="text-xs text-slate-500">
-            {conversation.messages.length} {conversation.messages.length === 1 ? "message" : "messages"}
+            {conversation.platform === "gmail"
+              ? `${visibleMessages.length} ${visibleMessages.length === 1 ? "message" : "messages"}`
+              : `${conversation.messages.length} ${conversation.messages.length === 1 ? "message" : "messages"}`}
           </p>
         </div>
         <button

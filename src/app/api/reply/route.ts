@@ -1,12 +1,14 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
+import { markConnectedAccountExpired } from "@/lib/connected-accounts";
+import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 import { getNoticeById } from "@/lib/notices";
 
-const validPlatforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+const validPlatforms: PlatformName[] = ["youtube", "facebook", "instagram", "gmail"];
 
 function providerFor(platform: PlatformName) {
   if (platform === "youtube") return "google";
@@ -84,6 +86,18 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, reply });
       } catch (error) {
         lastError = error;
+        if (
+          message.platform === "gmail" &&
+          error instanceof GoogleReconnectRequiredError &&
+          error.tokenExpired
+        ) {
+          await markConnectedAccountExpired({
+            userId: account.userId,
+            platform: "gmail",
+            providerAccountId: account.providerAccountId,
+            message: error.message,
+          });
+        }
       }
     }
 

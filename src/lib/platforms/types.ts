@@ -1,4 +1,4 @@
-export type PlatformName = "youtube" | "facebook" | "instagram" | "tiktok";
+export type PlatformName = "youtube" | "facebook" | "instagram" | "tiktok" | "gmail";
 export type ConnectionStatus = "connected" | "token_expired" | "not_connected" | "unavailable";
 export type MessageType = "comment" | "dm";
 
@@ -18,6 +18,8 @@ export type InboxMessage = {
   senderName: string;
   senderPhoto: string;
   text: string;
+  subject?: string;
+  snippet?: string;
   time: string;
   link: string;
   postId?: string;
@@ -26,10 +28,16 @@ export type InboxMessage = {
   isStarred?: boolean;
   isReplied?: boolean;
   replies?: InboxReply[];
-  replyTarget?: {
-    kind: "youtube-comment" | "facebook-comment" | "facebook-dm" | "instagram-comment" | "instagram-dm";
-    id: string;
-  };
+  replyTarget?:
+    | {
+        kind: "gmail-dm";
+        id: string;
+        accountId: string;
+      }
+    | {
+        kind: "youtube-comment" | "facebook-comment" | "facebook-dm" | "instagram-comment" | "instagram-dm";
+        id: string;
+      };
 };
 
 export type SocialPostMedia = {
@@ -76,6 +84,7 @@ export type PlatformAdapter = {
   fetchPosts?(context: AccountContext, cursor?: string): Promise<SocialPostsPage>;
   fetchDirectMessages?(context: AccountContext): Promise<InboxMessage[]>;
   reply(context: AccountContext, message: InboxMessage, text: string): Promise<InboxReply | void>;
+  markRead?(context: AccountContext, threadId: string): Promise<void>;
   performCommentAction?(
     context: AccountContext,
     message: InboxMessage,

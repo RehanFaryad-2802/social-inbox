@@ -27,6 +27,17 @@ https://social-inbox-ashen.vercel.app/api/connect/facebook/callback
 
 Instagram uses the existing `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`; no separate Instagram app credentials are required. Facebook Login requests `pages_show_list`, `pages_read_engagement`, `pages_manage_metadata`, `pages_messaging`, `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`, and `business_management`, along with the existing Page comment permissions. The callback reads `instagram_business_account` from accessible Pages and stores the linked account using the encrypted Facebook token.
 
+## Gmail connection setup
+
+Enable the Gmail API in the Google Cloud project, configure the OAuth consent screen to allow the `https://www.googleapis.com/auth/gmail.modify` scope, and use the existing `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Register the existing Google callback URI:
+
+```text
+http://localhost:3000/api/connect/google/callback
+https://social-inbox-ashen.vercel.app/api/connect/google/callback
+```
+
+Connect Gmail from Profile → Connected accounts. Apply the `2026120502_gmail_platform.sql` migration before connecting; it updates the connected-account, inbox-cache, and message-state platform constraints while retaining TikTok.
+
 ## TikTok connection setup
 
 Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic` and `video.list` scopes in the TikTok developer portal, and register these static redirect URIs:

@@ -3,7 +3,7 @@ import { encryptToken } from "@/lib/token-crypto";
 
 type SaveAccountInput = {
   userId: string;
-  platform: "google" | "facebook" | "instagram" | "tiktok";
+  platform: "google" | "facebook" | "instagram" | "tiktok" | "gmail";
   providerAccountId: string;
   accessToken: string;
   refreshToken?: string | null;
@@ -16,7 +16,7 @@ export async function saveConnectedAccount(input: SaveAccountInput) {
   const supabase = getSupabaseAdmin();
   let existingRefreshTokenEncrypted: string | null = null;
   const preserveRefreshToken =
-    input.platform === "google" || input.platform === "tiktok";
+    input.platform === "google" || input.platform === "tiktok" || input.platform === "gmail";
   if (preserveRefreshToken && !input.refreshToken) {
     const { data, error } = await supabase
       .from("connected_accounts")

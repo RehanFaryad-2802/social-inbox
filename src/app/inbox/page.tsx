@@ -85,7 +85,7 @@ type InboxRow =
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
   | { kind: "conversation"; key: string; time: number; conversation: DmConversation };
 
-const platformFilters: PlatformFilter[] = ["all", "youtube", "facebook", "instagram"];
+const platformFilters: PlatformFilter[] = ["all", "youtube", "facebook", "instagram", "gmail"];
 const readFilters: ReadFilter[] = ["all", "unread"];
 const statusFilters: StatusFilter[] = ["inbox", "starred", "done"];
 const dateFilters: Array<{ value: DateFilter; label: string }> = [
@@ -110,7 +110,9 @@ function groupDirectMessages(messages: InboxMessage[]): DmConversation[] {
     if (message.type !== "dm") continue;
     const target = message.replyTarget?.id ?? "";
     const recipientId = target.includes("|") ? target.slice(target.indexOf("|") + 1) : target;
-    const identity = recipientId || message.link || message.senderName.toLocaleLowerCase();
+    const identity = message.platform === "gmail"
+      ? `${message.replyTarget?.kind === "gmail-dm" ? message.replyTarget.accountId : ""}:${target}`
+      : recipientId || message.link || message.senderName.toLocaleLowerCase();
     const key = `${message.platform}:${identity}`;
     groups.set(key, [...(groups.get(key) ?? []), message]);
   }
@@ -139,7 +141,9 @@ function groupDirectMessages(messages: InboxMessage[]): DmConversation[] {
 function conversationSearchMatches(conversation: DmConversation, query: string) {
   return (
     conversation.senderName.toLocaleLowerCase().includes(query) ||
-    conversation.messages.some((message) => message.text.toLocaleLowerCase().includes(query))
+    conversation.messages.some((message) =>
+      `${message.subject ?? ""} ${message.text}`.toLocaleLowerCase().includes(query),
+    )
   );
 }
 
@@ -554,6 +558,26 @@ export default function InboxPage() {
           ),
         }));
         setOpenReplies((current) => ({ ...current, [key]: true }));
+      } else if (message.platform === "gmail") {
+        const reply: InboxReply = result.reply;
+        setData((current) =>
+          current && {
+            ...current,
+            messages: current.messages.map((item) =>
+              item.id === message.id && item.platform === "gmail"
+                ? {
+                    ...item,
+                    time: reply.time,
+                    text: `You: ${text}`,
+                    snippet: `You: ${text}`,
+                    isRead: true,
+                    isReplied: true,
+                    replies: [...(item.replies ?? []), reply],
+                  }
+                : item,
+            ),
+          },
+        );
       } else {
         const sentMessage: InboxMessage = {
           id: `local-${Date.now()}`,
@@ -760,6 +784,7 @@ export default function InboxPage() {
     instagram:
       allMessages.filter((message) => message.type === "comment" && message.platform === "instagram").length +
       allConversations.filter((conversation) => conversation.platform === "instagram").length,
+    gmail: allConversations.filter((conversation) => conversation.platform === "gmail").length,
   }), [allConversations, allMessages]);
   const readCounts = useMemo(() => ({
     all: platformComments.length + platformConversations.length,
@@ -1033,10 +1058,16 @@ export default function InboxPage() {
                   : error.message}
                 {error.reconnect && (
                   <Link
-                    href={error.platform === "youtube" ? "/api/connect/google" : "/api/connect/facebook"}
+                    href={
+                      error.platform === "youtube"
+                        ? "/api/connect/google"
+                        : error.platform === "gmail"
+                          ? "/api/connect/google?platform=gmail"
+                          : "/api/connect/facebook"
+                    }
                     className="ml-2 inline-flex rounded-md border border-rose-300 px-2 py-1 font-semibold underline underline-offset-2"
                   >
-                    Reconnect {error.platform}
+                    Reconnect {error.platform === "gmail" ? "Gmail" : error.platform}
                   </Link>
                 )}
               </span>

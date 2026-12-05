@@ -11,6 +11,7 @@ const accountPlatform = {
   facebook: "facebook",
   instagram: "instagram",
   tiktok: "tiktok",
+  gmail: "gmail",
 } as const;
 
 export async function POST(request: Request) {

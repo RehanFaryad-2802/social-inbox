@@ -13,6 +13,7 @@ const platformLabels: Record<NoticePlatform, string> = {
   facebook: "Facebook",
   instagram: "Instagram",
   tiktok: "TikTok",
+  gmail: "Gmail",
   General: "General",
 };
 
