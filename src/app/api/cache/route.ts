@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { PlatformName } from "@/lib/platforms/types";
 
-const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok"];
 
 export async function DELETE(request: Request) {
   const session = await getServerSession(authOptions);

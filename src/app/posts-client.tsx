@@ -43,6 +43,7 @@ const platformFilters: Array<{ value: PlatformFilter; label: string }> = [
   { value: "youtube", label: "YouTube" },
   { value: "facebook", label: "Facebook" },
   { value: "instagram", label: "Instagram" },
+  { value: "tiktok", label: "TikTok" },
 ];
 const defaultPostFilters = defaultFilterDefaults.posts;
 const postDateFilters = [
@@ -122,7 +123,7 @@ export default function PostsClient({
             ? parsed.date as DateFilter
             : "all",
           sort: parsed.sort === "oldest" ? "oldest" : "newest",
-          unreadCommentsOnly: parsed.unreadCommentsOnly === true,
+          unreadCommentsOnly: parsed.platform !== "tiktok" && parsed.unreadCommentsOnly === true,
         };
         setFilters(restored);
         setDraftFilters(restored);
@@ -136,8 +137,12 @@ export default function PostsClient({
 
   useEffect(() => {
     if (!filtersReady || !filterDefaults.ready || !filterDefaults.hasSavedDefault) return;
-    setFilters(filterDefaults.defaultFilters);
-    setDraftFilters(filterDefaults.defaultFilters);
+    const savedFilters = filterDefaults.defaultFilters;
+    const normalized = savedFilters.platform === "tiktok"
+      ? { ...savedFilters, unreadCommentsOnly: false }
+      : savedFilters;
+    setFilters(normalized);
+    setDraftFilters(normalized);
   }, [
     filterDefaults.defaultFilters,
     filterDefaults.hasSavedDefault,
@@ -200,6 +205,16 @@ export default function PostsClient({
     cursor: string | null = null,
     force = false,
   ) => {
+    if (post.platform === "tiktok") {
+      setComments((current) => current.filter(
+        (message) => message.platform !== "tiktok" || message.postId !== post.id,
+      ));
+      setCommentCursorByPost((current) => ({ ...current, [postKey(post)]: null }));
+      setLoadingComments(false);
+      setLoadingMoreComments(false);
+      loadedCommentPosts.current.add(postKey(post));
+      return;
+    }
     if (cursor) setLoadingMoreComments(true);
     else setLoadingComments(true);
     setCommentErrors([]);
@@ -351,7 +366,10 @@ export default function PostsClient({
           ? now - 30 * 24 * 60 * 60 * 1000
           : null;
     return posts.filter((post) => {
-      const isText = !post.mediaUrl && !post.thumbnailUrl && !post.carouselItems?.length;
+      const isText = post.mediaType !== "video" &&
+        !post.mediaUrl &&
+        !post.thumbnailUrl &&
+        !post.carouselItems?.length;
       const matchesType = filters.type === "all" ||
         (filters.type === "text" && isText) ||
         (filters.type === "video" && post.mediaType === "video") ||
@@ -359,7 +377,9 @@ export default function PostsClient({
       return (
         (filters.platform === "all" || post.platform === filters.platform) &&
         matchesType &&
-        (!filters.unreadCommentsOnly || Boolean(unreadPostKeys?.has(postKey(post)))) &&
+        (!filters.unreadCommentsOnly ||
+          filters.platform === "tiktok" ||
+          Boolean(unreadPostKeys?.has(postKey(post)))) &&
         (cutoff === null || (Date.parse(post.publishedAt) || 0) >= cutoff)
       );
     }).sort((a, b) => {
@@ -372,17 +392,21 @@ export default function PostsClient({
     youtube: posts.filter((post) => post.platform === "youtube").length,
     facebook: posts.filter((post) => post.platform === "facebook").length,
     instagram: posts.filter((post) => post.platform === "instagram").length,
+    tiktok: posts.filter((post) => post.platform === "tiktok").length,
   }), [posts]);
   const activeFilterCount = [
     filters.platform !== "all",
     filters.type !== "all",
     filters.date !== "all",
     filters.sort !== "newest",
-    filters.unreadCommentsOnly,
+    filters.unreadCommentsOnly && filters.platform !== "tiktok",
   ].filter(Boolean).length;
   function updateFilters(nextFilters: PostFilters) {
-    setFilters(nextFilters);
-    setDraftFilters(nextFilters);
+    const normalized = nextFilters.platform === "tiktok"
+      ? { ...nextFilters, unreadCommentsOnly: false }
+      : nextFilters;
+    setFilters(normalized);
+    setDraftFilters(normalized);
   }
 
   const postRows = useMemo(() => {
@@ -470,10 +494,15 @@ export default function PostsClient({
   }, []);
 
   useEffect(() => {
-    if (filtersReady && filters.unreadCommentsOnly && unreadPostKeys === null) {
+    if (
+      filtersReady &&
+      filters.unreadCommentsOnly &&
+      filters.platform !== "tiktok" &&
+      unreadPostKeys === null
+    ) {
       void loadUnreadCommentPostKeys();
     }
-  }, [filters.unreadCommentsOnly, filtersReady, loadUnreadCommentPostKeys, unreadPostKeys]);
+  }, [filters.platform, filters.unreadCommentsOnly, filtersReady, loadUnreadCommentPostKeys, unreadPostKeys]);
 
   return (
     <main
@@ -580,7 +609,7 @@ export default function PostsClient({
                 {commentStateError}
               </p>
             )}
-            {unreadFilterError && filters.unreadCommentsOnly && (
+            {unreadFilterError && filters.unreadCommentsOnly && filters.platform !== "tiktok" && (
               <p role="alert" className="mb-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                 Unread comments filter: {unreadFilterError}
               </p>
@@ -593,7 +622,14 @@ export default function PostsClient({
               <div key={`${error.platform}-${index}`} role="alert" className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span><strong className="capitalize">{error.platform}:</strong> {error.message}</span>
-                {error.reconnect && <a href="/api/connect/google" className="font-semibold underline">Reconnect</a>}
+                {error.reconnect && (
+                  <a
+                    href={error.platform === "tiktok" ? "/api/connect/tiktok" : "/api/connect/google"}
+                    className="font-semibold underline"
+                  >
+                    Reconnect
+                  </a>
+                )}
               </div>
             ))}
 
@@ -711,6 +747,9 @@ export default function PostsClient({
                           <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-500">
                             {post.likeCount !== undefined && (
                               <span className="inline-flex items-center gap-1"><Heart className="h-3.5 w-3.5" /> {post.likeCount.toLocaleString()}</span>
+                            )}
+                            {post.viewCount !== undefined && (
+                              <span>{post.viewCount.toLocaleString()} views</span>
                             )}
                             <span className="inline-flex items-center gap-1">
                               <MessageCircle className="h-3.5 w-3.5" /> {commentCount.toLocaleString()}
@@ -877,6 +916,11 @@ function PostsFilterSidebar({
         }))}
         onChange={(platform) => onChange({ ...filters, platform })}
       />
+      {filters.platform === "tiktok" && (
+        <p className="mb-3 rounded-lg bg-[var(--surface-muted)] px-2.5 py-2 text-xs text-[var(--muted)]">
+          Comments not available for TikTok.
+        </p>
+      )}
       <FilterChoices
         title="Type"
         selected={filters.type}
@@ -912,8 +956,9 @@ function PostsFilterSidebar({
       <label className="mb-4 flex items-start gap-2 text-sm text-[var(--foreground)]">
         <input
           type="checkbox"
-          checked={filters.unreadCommentsOnly}
+          checked={filters.platform !== "tiktok" && filters.unreadCommentsOnly}
           onChange={(event) => onChange({ ...filters, unreadCommentsOnly: event.target.checked })}
+          disabled={filters.platform === "tiktok"}
           className="mt-0.5 accent-emerald-700"
         />
         <span>Unread comments only</span>

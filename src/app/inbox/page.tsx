@@ -63,7 +63,7 @@ type InboxResponse = {
 type SavedReply = { id: string; text: string };
 type MessageAction = "hide" | "delete" | "like";
 
-type PlatformFilter = "all" | PlatformName;
+type PlatformFilter = "all" | Exclude<PlatformName, "tiktok">;
 type TypeFilter = "all" | "comment" | "dm";
 type ReadFilter = "all" | "unread";
 type StatusFilter = "inbox" | "starred" | "done";

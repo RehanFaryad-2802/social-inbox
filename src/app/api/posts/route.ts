@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { GoogleReconnectRequiredError } from "@/lib/google-token";
+import { TikTokReconnectRequiredError } from "@/lib/tiktok-token";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms";
 import {
@@ -24,11 +25,12 @@ type PostsResponse = {
 
 const jobs: Array<{
   platform: PlatformName;
-  accountPlatform: "google" | "facebook" | "instagram";
+  accountPlatform: "google" | "facebook" | "instagram" | "tiktok";
 }> = [
   { platform: "youtube", accountPlatform: "google" },
   { platform: "facebook", accountPlatform: "facebook" },
   { platform: "instagram", accountPlatform: "instagram" },
+  { platform: "tiktok", accountPlatform: "tiktok" },
 ];
 
 function readCursor(value: string | null) {
@@ -174,7 +176,9 @@ export async function GET(request: Request) {
           errors.push({
             platform,
             message: getErrorMessage(error),
-            reconnect: platform === "youtube" && error instanceof GoogleReconnectRequiredError,
+            reconnect:
+              (platform === "youtube" && error instanceof GoogleReconnectRequiredError) ||
+              (platform === "tiktok" && error instanceof TikTokReconnectRequiredError),
           });
         }
       }

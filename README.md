@@ -27,6 +27,16 @@ https://social-inbox-ashen.vercel.app/api/connect/facebook/callback
 
 Instagram uses the existing `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`; no separate Instagram app credentials are required. Facebook Login requests `pages_show_list`, `pages_read_engagement`, `pages_manage_metadata`, `pages_messaging`, `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`, and `business_management`, along with the existing Page comment permissions. The callback reads `instagram_business_account` from accessible Pages and stores the linked account using the encrypted Facebook token.
 
+## TikTok connection setup
+
+Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic` and `video.list` scopes in the TikTok developer portal, and register these static redirect URIs:
+
+```text
+https://social-inbox-ashen.vercel.app/api/connect/tiktok/callback
+```
+
+TikTok requires HTTPS redirect URIs, so local development needs an HTTPS tunnel; set `NEXTAUTH_URL` to that tunnel and register the matching callback URI. Apply the `2026120501_tiktok_platform.sql` migration before connecting TikTok. TikTok video posts are supported; comments and direct messages are not.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

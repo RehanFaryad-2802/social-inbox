@@ -4,7 +4,7 @@ import type { AccountContext } from "@/lib/platforms/types";
 
 type AccountRow = {
   user_id: string;
-  platform: "google" | "facebook" | "instagram";
+  platform: "google" | "facebook" | "instagram" | "tiktok";
   provider_account_id: string;
   access_token_encrypted: string;
   refresh_token_encrypted: string | null;
@@ -14,7 +14,7 @@ type AccountRow = {
 
 export async function getAccounts(
   userId: string,
-  platform: "google" | "facebook" | "instagram",
+  platform: "google" | "facebook" | "instagram" | "tiktok",
 ): Promise<AccountContext[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase

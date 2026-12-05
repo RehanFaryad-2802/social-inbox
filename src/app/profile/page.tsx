@@ -27,6 +27,8 @@ type Connection = {
   platform: PlatformName;
   connected: boolean;
   accountName: string;
+  status?: "connected" | "token_expired" | "not_connected" | "unavailable";
+  statusMessage?: string;
   error?: string;
 };
 
@@ -44,7 +46,7 @@ type SettingsSummary = {
   error?: string;
 };
 
-const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok"];
 
 function isUnread(message: InboxMessage) {
   return !message.isRead && !(message.type === "dm" && message.senderName === "You");
@@ -153,6 +155,7 @@ export default function ProfilePage() {
       youtube: "/api/connect/google",
       facebook: "/api/connect/facebook",
       instagram: "/api/connect/facebook",
+      tiktok: "/api/connect/tiktok",
     };
     window.location.assign(routes[platform]);
   }
@@ -284,11 +287,17 @@ export default function ProfilePage() {
                     <div className="min-w-0">
                       <p className="font-semibold capitalize">{platform}</p>
                       <p className="truncate text-sm text-[var(--muted)]">
-                        {connection?.error || (connected ? connection?.accountName : "Not connected")}
+                        {connection?.error ||
+                          connection?.statusMessage ||
+                          (connection?.status === "token_expired"
+                            ? "Token expired"
+                            : connected
+                              ? connection?.accountName
+                              : "Not connected")}
                       </p>
                     </div>
                   </div>
-                  {connected ? (
+                  {connected && connection?.status !== "token_expired" ? (
                     <button
                       type="button"
                       disabled={busy === platform}
@@ -306,7 +315,7 @@ export default function ProfilePage() {
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:text-sm"
                     >
                       {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                      Connect
+                      {connection?.status === "token_expired" ? "Reconnect" : "Connect"}
                     </button>
                   )}
                 </div>

@@ -6,7 +6,7 @@ import { getAccounts } from "@/lib/platforms/accounts";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { ConnectionStatus } from "@/lib/platforms/types";
 
-const connectionPlatforms = ["youtube", "facebook", "instagram"] as const;
+const connectionPlatforms = ["youtube", "facebook", "instagram", "tiktok"] as const;
 type ConnectionPlatform = (typeof connectionPlatforms)[number];
 
 export async function GET() {
@@ -16,10 +16,11 @@ export async function GET() {
   }
   const userId = session.user.id;
 
-  const accountPlatform: Record<ConnectionPlatform, "google" | "facebook" | "instagram"> = {
+  const accountPlatform: Record<ConnectionPlatform, "google" | "facebook" | "instagram" | "tiktok"> = {
     youtube: "google",
     facebook: "facebook",
     instagram: "instagram",
+    tiktok: "tiktok",
   };
   const results = await Promise.all(
     connectionPlatforms.map(async (platform) => {
@@ -28,7 +29,10 @@ export async function GET() {
         const account = accounts[0];
         const tokenExpired = Boolean(account) && (
           account.metadata.tokenStatus === "expired" ||
-          (platform !== "youtube" &&
+          (platform === "tiktok" &&
+            typeof account.metadata.refreshTokenExpiresAt === "number" &&
+            account.metadata.refreshTokenExpiresAt <= Math.floor(Date.now() / 1000)) ||
+          ((platform === "facebook" || platform === "instagram") &&
             account.expiresAt !== undefined &&
             account.expiresAt <= Math.floor(Date.now() / 1000))
         );
@@ -51,7 +55,9 @@ export async function GET() {
                 ? "YouTube account"
                 : platform === "facebook"
                   ? "Facebook account"
-                  : "Instagram account",
+                : platform === "instagram"
+                  ? "Instagram account"
+                  : "TikTok account",
         };
       } catch (error) {
         return {
@@ -88,7 +94,7 @@ export async function DELETE(request: Request) {
   const accountPlatform =
     body.platform === "youtube"
       ? "google"
-      : (body.platform as "facebook" | "instagram");
+      : body.platform as "facebook" | "instagram" | "tiktok";
 
   try {
     await deleteConnectedAccount(session.user.id, accountPlatform);

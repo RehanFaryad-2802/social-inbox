@@ -4,7 +4,7 @@ export type CacheRetentionDays = 0 | 1 | 7 | 30;
 export type RefreshIntervalMinutes = 0 | 1 | 5 | 15;
 export type ItemsPerPage = 20 | 50 | 100;
 export type SavedPostFilters = {
-  platform: "all" | "youtube" | "facebook" | "instagram";
+  platform: "all" | "youtube" | "facebook" | "instagram" | "tiktok";
   type: "all" | "video" | "image" | "text";
   date: "all" | "today" | "7days" | "30days";
   sort: "newest" | "oldest";
@@ -52,7 +52,7 @@ export const defaultFilterDefaults: FilterDefaults = {
 function isSavedPostFilters(value: unknown): value is SavedPostFilters {
   if (!isRecord(value)) return false;
   return (
-    ["all", "youtube", "facebook", "instagram"].includes(String(value.platform)) &&
+    ["all", "youtube", "facebook", "instagram", "tiktok"].includes(String(value.platform)) &&
     ["all", "video", "image", "text"].includes(String(value.type)) &&
     ["all", "today", "7days", "30days"].includes(String(value.date)) &&
     ["newest", "oldest"].includes(String(value.sort)) &&

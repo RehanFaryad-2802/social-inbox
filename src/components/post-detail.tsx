@@ -269,6 +269,17 @@ export default function PostDetail({
         />
       );
     }
+    if (post.platform === "tiktok" && post.embedUrl) {
+      return (
+        <iframe
+          title={post.caption || "TikTok video"}
+          src={post.embedUrl}
+          className="aspect-video w-full bg-black"
+          allow="encrypted-media; autoplay; clipboard-write; fullscreen; picture-in-picture; web-share"
+          allowFullScreen
+        />
+      );
+    }
     if (post.platform === "instagram" && activeMedia.mediaType === "video" && activeMedia.mediaUrl) {
       return mediaError ? (
         <MediaUnavailable onRefresh={refreshMedia} loading={mediaLoading} />
@@ -374,7 +385,11 @@ export default function PostDetail({
                 {actionError}
               </p>
             )}
-            {comments.length === 0 && loadingComments ? (
+            {post.platform === "tiktok" ? (
+              <p className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
+                Comments not available for TikTok.
+              </p>
+            ) : comments.length === 0 && loadingComments ? (
               <p role="status" className="rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--muted)]">
                 Loading comments...
               </p>

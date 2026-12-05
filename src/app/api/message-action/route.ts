@@ -10,6 +10,7 @@ const accountPlatform = {
   youtube: "google",
   facebook: "facebook",
   instagram: "instagram",
+  tiktok: "tiktok",
 } as const;
 
 export async function POST(request: Request) {
@@ -26,11 +27,11 @@ export async function POST(request: Request) {
 
   const message = body.message;
   const action = body.action;
-  const expectedTargetKinds = {
+  const expectedTargetKinds: Partial<Record<PlatformName, string>> = {
     youtube: "youtube-comment",
     facebook: "facebook-comment",
     instagram: "instagram-comment",
-  } as const;
+  };
   if (
     !message ||
     !validPlatforms.includes(message.platform) ||

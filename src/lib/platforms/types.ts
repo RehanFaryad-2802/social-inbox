@@ -1,4 +1,4 @@
-export type PlatformName = "youtube" | "facebook" | "instagram";
+export type PlatformName = "youtube" | "facebook" | "instagram" | "tiktok";
 export type ConnectionStatus = "connected" | "token_expired" | "not_connected" | "unavailable";
 export type MessageType = "comment" | "dm";
 
@@ -51,6 +51,8 @@ export type SocialPost = {
   videoId?: string;
   likeCount?: number;
   commentCount?: number;
+  viewCount?: number;
+  embedUrl?: string;
   carouselItems?: SocialPostMedia[];
 };
 

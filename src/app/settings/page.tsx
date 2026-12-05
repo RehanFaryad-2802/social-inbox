@@ -154,7 +154,20 @@ export default function SettingsPage() {
         if (!response.ok) throw new Error(result.error || "Could not load connections.");
         if (active) {
           setConnections(result.connections);
-          setConnectionsError("");
+          const params = new URLSearchParams(window.location.search);
+          const callbackError = params.get("connectionError");
+          setConnectionsError(callbackError || "");
+          if (callbackError || params.has("connected")) {
+            params.delete("connectionError");
+            params.delete("connection");
+            params.delete("connected");
+            const query = params.toString();
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+            );
+          }
           setConnectionsLoaded(true);
         }
       })
@@ -467,7 +480,7 @@ export default function SettingsPage() {
                 <p role="alert" className="mt-2 text-xs text-rose-700">{connectionsError}</p>
               )}
               <ul aria-label="Connection status" className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                {(["facebook", "instagram"] as const).map((platform) => {
+                {(["facebook", "instagram", "tiktok"] as const).map((platform) => {
                   const connection = connections.find((item) => item.platform === platform);
                   const label = !connectionsLoaded
                     ? "Checking..."
@@ -481,6 +494,11 @@ export default function SettingsPage() {
                   return (
                     <li key={platform} className="text-xs text-[var(--muted)]">
                       <span className="capitalize">{platform}</span>: {label}
+                      {(connection?.error || connection?.statusMessage) && (
+                        <span className="ml-1 text-rose-700">
+                          ({connection.error || connection.statusMessage})
+                        </span>
+                      )}
                     </li>
                   );
                 })}

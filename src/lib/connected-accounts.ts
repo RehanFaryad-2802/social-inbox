@@ -3,7 +3,7 @@ import { encryptToken } from "@/lib/token-crypto";
 
 type SaveAccountInput = {
   userId: string;
-  platform: "google" | "facebook" | "instagram";
+  platform: "google" | "facebook" | "instagram" | "tiktok";
   providerAccountId: string;
   accessToken: string;
   refreshToken?: string | null;
@@ -15,7 +15,9 @@ type SaveAccountInput = {
 export async function saveConnectedAccount(input: SaveAccountInput) {
   const supabase = getSupabaseAdmin();
   let existingRefreshTokenEncrypted: string | null = null;
-  if (input.platform === "google" && !input.refreshToken) {
+  const preserveRefreshToken =
+    input.platform === "google" || input.platform === "tiktok";
+  if (preserveRefreshToken && !input.refreshToken) {
     const { data, error } = await supabase
       .from("connected_accounts")
       .select("refresh_token_encrypted")
@@ -23,7 +25,9 @@ export async function saveConnectedAccount(input: SaveAccountInput) {
       .eq("platform", input.platform)
       .eq("provider_account_id", input.providerAccountId)
       .maybeSingle();
-    if (error) throw new Error(`Could not preserve the Google refresh token: ${error.message}`);
+    if (error) {
+      throw new Error(`Could not preserve the ${input.platform} refresh token: ${error.message}`);
+    }
     existingRefreshTokenEncrypted = data?.refresh_token_encrypted ?? null;
   }
   const row = {
@@ -33,7 +37,7 @@ export async function saveConnectedAccount(input: SaveAccountInput) {
     access_token_encrypted: encryptToken(input.accessToken),
     refresh_token_encrypted: input.refreshToken
       ? encryptToken(input.refreshToken)
-      : input.platform === "google"
+      : preserveRefreshToken
         ? existingRefreshTokenEncrypted
         : null,
     expires_at: input.expiresAt ?? null,
@@ -57,18 +61,39 @@ export async function updateConnectedAccessToken(input: {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number;
+  metadata?: Record<string, unknown>;
 }) {
   const supabase = getSupabaseAdmin();
   const update: {
     access_token_encrypted: string;
     refresh_token_encrypted?: string;
     expires_at: number;
+    metadata?: Record<string, unknown>;
   } = {
     access_token_encrypted: encryptToken(input.accessToken),
     expires_at: input.expiresAt,
   };
   if (input.refreshToken) {
     update.refresh_token_encrypted = encryptToken(input.refreshToken);
+  }
+  if (input.metadata) {
+    const { data: account, error: lookupError } = await supabase
+      .from("connected_accounts")
+      .select("metadata")
+      .eq("user_id", input.userId)
+      .eq("platform", input.platform)
+      .eq("provider_account_id", input.providerAccountId)
+      .maybeSingle();
+    if (lookupError) {
+      throw new Error(`Could not load ${input.platform} account metadata: ${lookupError.message}`);
+    }
+    const metadata =
+      account?.metadata &&
+      typeof account.metadata === "object" &&
+      !Array.isArray(account.metadata)
+        ? account.metadata as Record<string, unknown>
+        : {};
+    update.metadata = { ...metadata, ...input.metadata };
   }
 
   const { data, error } = await supabase

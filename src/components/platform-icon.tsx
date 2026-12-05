@@ -21,6 +21,13 @@ export default function PlatformIcon({
       </span>
     );
   }
+  if (platform === "tiktok") {
+    return (
+      <span className={`${className} inline-flex items-center justify-center rounded-full bg-slate-950 text-[7px] font-bold text-white`}>
+        TT
+      </span>
+    );
+  }
   return (
     <span className={`${className} inline-flex items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white`}>
       f

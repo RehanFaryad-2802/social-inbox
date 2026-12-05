@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import PostsClient from "@/app/posts-client";
 import type { PlatformName } from "@/lib/platforms/types";
 
-const platforms: PlatformName[] = ["youtube", "facebook", "instagram"];
+const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok"];
 
 function isPlatform(value: unknown): value is PlatformName {
   return typeof value === "string" && platforms.some((platform) => platform === value);

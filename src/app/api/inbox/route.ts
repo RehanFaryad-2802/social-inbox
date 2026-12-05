@@ -68,11 +68,12 @@ function conversationKey(message: InboxMessage) {
 
 const jobs: Array<{
   platform: PlatformName;
-  accountPlatform: "google" | "facebook" | "instagram";
+  accountPlatform: "google" | "facebook" | "instagram" | "tiktok";
 }> = [
   { platform: "youtube", accountPlatform: "google" },
   { platform: "facebook", accountPlatform: "facebook" },
   { platform: "instagram", accountPlatform: "instagram" },
+  { platform: "tiktok", accountPlatform: "tiktok" },
 ];
 
 function getAccountStatus(
@@ -82,9 +83,12 @@ function getAccountStatus(
   if (!account?.accessToken) return { status: "not_connected" };
   if (
     account.metadata.tokenStatus === "expired" ||
-    (platform !== "youtube" &&
+    ((platform === "facebook" || platform === "instagram") &&
       account.expiresAt !== undefined &&
-      account.expiresAt <= Math.floor(Date.now() / 1000))
+      account.expiresAt <= Math.floor(Date.now() / 1000)) ||
+    (platform === "tiktok" &&
+      typeof account.metadata.refreshTokenExpiresAt === "number" &&
+      account.metadata.refreshTokenExpiresAt <= Math.floor(Date.now() / 1000))
   ) {
     return {
       status: "token_expired",
@@ -282,6 +286,7 @@ export async function GET(request: Request) {
     youtube: { status: "not_connected" },
     facebook: { status: "not_connected" },
     instagram: { status: "not_connected" },
+    tiktok: { status: "not_connected" },
   };
   if (pageSettingsError) {
     errors.push({
