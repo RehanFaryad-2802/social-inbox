@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import type { ThemeChoice } from "@/components/theme-provider";
 import { useSession } from "next-auth/react";
+import { saveLocalSettings } from "@/lib/client-settings";
 
 const choices: Array<{ value: ThemeChoice; label: string }> = [
   { value: "light", label: "Light" },
@@ -13,13 +15,25 @@ const choices: Array<{ value: ThemeChoice; label: string }> = [
 
 export default function ThemeToggle() {
   const { theme, setTheme } = useTheme();
-  const { status } = useSession();
+  const { data: session, status } = useSession();
+  const [deviceOnly, setDeviceOnly] = useState(
+    () => typeof window !== "undefined" &&
+      window.localStorage.getItem("social-inbox-settings-storage-available") === "false",
+  );
+  const [error, setError] = useState("");
   const Icon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
 
   async function changeTheme(value: ThemeChoice) {
     setTheme(value);
     if (status !== "authenticated") return;
     if (window.localStorage.getItem("social-inbox-settings-storage-available") === "false") {
+      try {
+        if (session?.user?.id) saveLocalSettings(session.user.id, { theme: value });
+        setDeviceOnly(true);
+        setError("");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Could not save your theme preference.");
+      }
       return;
     }
     try {
@@ -28,12 +42,21 @@ export default function ThemeToggle() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ theme: value }),
       });
+      if (response.status === 503 && session?.user?.id) {
+        saveLocalSettings(session.user.id, { theme: value });
+        window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+        setDeviceOnly(true);
+        setError("");
+        return;
+      }
       if (!response.ok) {
         const result = await response.json();
         throw new Error(result.error || "Could not save your theme preference.");
       }
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not save your theme preference.");
+      setDeviceOnly(false);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save your theme preference.");
     }
   }
 
@@ -53,6 +76,8 @@ export default function ThemeToggle() {
           </option>
         ))}
       </select>
+      {deviceOnly && <span className="text-[10px] text-[var(--muted)]">Settings saved on this device only</span>}
+      {error && <span className="sr-only">{error}</span>}
     </label>
   );
 }

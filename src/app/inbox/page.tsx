@@ -36,6 +36,7 @@ import { useFilterDefaults } from "@/lib/use-filter-defaults";
 type InboxResponse = {
   messages: InboxMessage[];
   connected: PlatformName[];
+  unreadCount?: number;
   nextCursor?: string | null;
   lastUpdated?: string;
   errors: Array<{
@@ -240,9 +241,15 @@ export default function InboxPage() {
         message[field] ?? false,
       ]),
     );
+    const unreadDelta = action === "read"
+      ? messages.filter(isUnreadMessage).length
+      : 0;
     setData((current) =>
       current && {
         ...current,
+        unreadCount: current.unreadCount === undefined
+          ? undefined
+          : Math.max(0, current.unreadCount - unreadDelta),
         messages: current.messages.map((item) =>
           itemKeys.has(`${item.platform}:${item.id}`)
             ? { ...item, [field]: nextValue }
@@ -269,6 +276,9 @@ export default function InboxPage() {
       setData((current) =>
         current && {
           ...current,
+          unreadCount: current.unreadCount === undefined
+            ? undefined
+            : current.unreadCount + unreadDelta,
           messages: current.messages.map((item) =>
             itemKeys.has(`${item.platform}:${item.id}`)
               ? {
@@ -476,6 +486,9 @@ export default function InboxPage() {
     const key = composerKey;
     const text = replyText[key]?.trim();
     if (!text) return;
+    const lastIncomingMessage = conversation?.messages
+      .filter((item) => item.senderName !== "You")
+      .at(-1);
 
     setReplying((current) => ({ ...current, [key]: true }));
     setReplyStatus((current) => ({ ...current, [key]: "" }));
@@ -483,7 +496,11 @@ export default function InboxPage() {
       const response = await fetch("/api/reply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, text }),
+        body: JSON.stringify({
+          message,
+          text,
+          lastIncomingTime: lastIncomingMessage?.time,
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The reply could not be sent.");
@@ -740,12 +757,13 @@ export default function InboxPage() {
     comment: platformComments.length,
     dm: platformConversations.length,
   }), [platformComments.length, platformConversations.length]);
-  const unreadCount = useMemo(
+  const calculatedUnreadCount = useMemo(
     () =>
       allMessages.filter((message) => message.type === "comment" && isUnreadMessage(message)).length +
       allConversations.reduce((count, conversation) => count + conversation.unreadCount, 0),
     [allConversations, allMessages],
   );
+  const unreadCount = data?.unreadCount ?? calculatedUnreadCount;
   const todayCount = useMemo(() => {
     const now = new Date(currentTime);
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -805,6 +823,7 @@ export default function InboxPage() {
 
   useEffect(() => {
     document.title = unreadCount > 0 ? `(${unreadCount}) social-inbox` : "social-inbox";
+    window.dispatchEvent(new CustomEvent("social-inbox:unread-count", { detail: unreadCount }));
   }, [unreadCount]);
 
   useEffect(() => {
@@ -1046,6 +1065,7 @@ export default function InboxPage() {
                     isSending={replying[activeConversation.key] ?? false}
                     replyStatus={replyStatus[activeConversation.key] ?? ""}
                     stateError={stateActionError}
+                    currentTime={currentTime}
                     visibleCount={activeConversation.messages.length}
                     hasOlder={Boolean(conversationCursors[activeConversation.key])}
                     onLoadOlder={() => void loadOlderConversation(activeConversation)}
@@ -1554,7 +1574,7 @@ export default function InboxPage() {
             role="dialog"
             aria-modal="true"
             aria-label="Inbox filters"
-            className="filter-drawer fixed inset-y-0 left-0 z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
+            className="filter-drawer fixed left-0 top-[52px] bottom-[calc(56px+env(safe-area-inset-bottom))] z-[60] w-[min(86vw,340px)] overflow-y-auto bg-[var(--background)] p-3 shadow-2xl md:hidden"
           >
             <InboxFilterSidebar
               mobile

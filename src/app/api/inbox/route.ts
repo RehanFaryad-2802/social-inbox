@@ -124,6 +124,7 @@ export async function GET(request: Request) {
   const searchParams = new URL(request.url).searchParams;
   const commentsOnly = searchParams.get("type") === "comments";
   const dmsOnly = searchParams.get("type") === "dms";
+  const summaryOnly = searchParams.get("summary") === "1";
   const postId = searchParams.get("postId");
   const postPlatformParam = searchParams.get("postPlatform");
   const postPlatform = postPlatformParam === "youtube" ||
@@ -172,8 +173,8 @@ export async function GET(request: Request) {
   if (!forceRefresh) {
     try {
       const [commentRows, dmRows, commentSync, dmSync] = await Promise.all([
-        readCachedItems<InboxMessage>(userId, "comments", { limit: 1_000 }),
-        commentsOnly ? Promise.resolve([]) : readCachedItems<InboxMessage>(userId, "dms", { limit: 1_000 }),
+        readCachedItems<InboxMessage>(userId, "comments", { limit: summaryOnly ? undefined : 1_000 }),
+        commentsOnly ? Promise.resolve([]) : readCachedItems<InboxMessage>(userId, "dms", { limit: summaryOnly ? undefined : 1_000 }),
         readCacheSync(userId, "comments"),
         commentsOnly ? Promise.resolve([]) : readCacheSync(userId, "dms"),
       ]);
@@ -197,8 +198,26 @@ export async function GET(request: Request) {
           .filter((message) => !postPlatform || message.platform === postPlatform)
           .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
         const stateError = await applyMessageStates(userId, allCachedMessages);
+        const unreadCount = allCachedMessages.filter(
+          (message) => !message.isRead && !(message.type === "dm" && message.senderName === "You"),
+        ).length;
+        if (summaryOnly) {
+          return NextResponse.json(
+            { unreadCount },
+            { headers: { "Cache-Control": "no-store" } },
+          );
+        }
         allCachedMessages.sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
-        const messages = allCachedMessages.slice(offset, offset + pageSize);
+        const commentMessages = allCachedMessages.filter((message) => message.type === "comment");
+        const directMessages = allCachedMessages.filter((message) => message.type === "dm");
+        const messages = requestedConversation
+          ? allCachedMessages.slice(offset, offset + pageSize)
+          : dmsOnly
+            ? directMessages
+            : [
+                ...(commentsOnly ? [] : directMessages),
+                ...commentMessages.slice(offset, offset + pageSize),
+              ].sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
         const syncTimes = [...commentSync, ...dmSync].map((row) => Date.parse(row.lastSyncedAt) || 0);
         if (syncTimes.some((time) => Date.now() - time > 60_000)) {
           after(() => refreshInboxCache(userId, commentsOnly && !dmsOnly));
@@ -211,10 +230,13 @@ export async function GET(request: Request) {
               : connectedFromCache,
             errors: [],
             stateError,
+            unreadCount,
             lastUpdated: new Date(Math.min(...syncTimes)).toISOString(),
-            nextCursor: offset + pageSize < allCachedMessages.length
-              ? String(offset + pageSize)
-              : null,
+            nextCursor: requestedConversation
+              ? offset + pageSize < allCachedMessages.length ? String(offset + pageSize) : null
+              : !dmsOnly && offset + pageSize < commentMessages.length
+                ? String(offset + pageSize)
+                : null,
           },
           { headers: { "Cache-Control": "no-store" } },
         );
@@ -303,6 +325,9 @@ export async function GET(request: Request) {
   }
 
   const stateError = await applyMessageStates(userId, messages);
+  const unreadCount = messages.filter(
+    (message) => !message.isRead && !(message.type === "dm" && message.senderName === "You"),
+  ).length;
   try {
     await Promise.all(connected.map(async (platform) => {
       const platformComments = messages
@@ -343,7 +368,22 @@ export async function GET(request: Request) {
     .filter((message) => !postId || message.postId === postId)
     .filter((message) => !postPlatform || message.platform === postPlatform)
     .filter((message) => !requestedConversation || conversationKey(message) === requestedConversation);
-  const pageMessages = pageSource.slice(offset, offset + pageSize);
+  if (summaryOnly) {
+    return NextResponse.json(
+      { unreadCount },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  const commentMessages = pageSource.filter((message) => message.type === "comment");
+  const directMessages = pageSource.filter((message) => message.type === "dm");
+  const pageMessages = requestedConversation
+    ? pageSource.slice(offset, offset + pageSize)
+    : dmsOnly
+      ? directMessages
+      : [
+          ...(commentsOnly ? [] : directMessages),
+          ...commentMessages.slice(offset, offset + pageSize),
+        ].sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
 
   return NextResponse.json(
     {
@@ -351,7 +391,12 @@ export async function GET(request: Request) {
       connected: [...new Set(connected)],
       errors,
       stateError,
-      nextCursor: offset + pageSize < pageSource.length ? String(offset + pageSize) : null,
+      unreadCount,
+      nextCursor: requestedConversation
+        ? offset + pageSize < pageSource.length ? String(offset + pageSize) : null
+        : !dmsOnly && offset + pageSize < commentMessages.length
+          ? String(offset + pageSize)
+          : null,
       lastUpdated: new Date().toISOString(),
     },
     { headers: { "Cache-Control": "no-store" } },

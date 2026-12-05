@@ -32,12 +32,58 @@ const accountLinks = [
 export default function AppNavigation() {
   const pathname = usePathname();
   const { data: session } = useSession();
+  const [inboxUnreadSummary, setInboxUnreadSummary] = useState<{
+    userId: string;
+    count: number;
+  } | null>(null);
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const previousPath = useRef(pathname);
   const name = session?.user?.name || "Profile";
   const email = session?.user?.email || "";
+  const inboxUnreadCount = inboxUnreadSummary && session?.user?.id === inboxUnreadSummary.userId
+    ? inboxUnreadSummary.count
+    : 0;
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    let active = true;
+    const refreshUnreadCount = async () => {
+      try {
+        const response = await fetch("/api/inbox?summary=1", { cache: "no-store" });
+        const result = await response.json() as { unreadCount?: number; error?: string };
+        if (!response.ok) throw new Error(result.error || "Could not load unread inbox count.");
+        const unreadCount = result.unreadCount;
+        if (typeof unreadCount !== "number" || !Number.isSafeInteger(unreadCount)) {
+          throw new Error("The inbox unread count response was invalid.");
+        }
+        if (active) setInboxUnreadSummary({ userId, count: unreadCount });
+      } catch (error) {
+        console.error("Could not refresh unread inbox count:", error);
+      }
+    };
+    const onUnreadCount = (event: Event) => {
+      if (
+        event instanceof CustomEvent &&
+        typeof event.detail === "number" &&
+        Number.isSafeInteger(event.detail)
+      ) {
+        setInboxUnreadSummary({ userId, count: event.detail });
+      }
+    };
+
+    if (!pathname.startsWith("/inbox")) void refreshUnreadCount();
+    window.addEventListener("focus", refreshUnreadCount);
+    window.addEventListener("social-inbox:unread-count", onUnreadCount);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshUnreadCount);
+      window.removeEventListener("social-inbox:unread-count", onUnreadCount);
+    };
+  }, [pathname, session?.user?.id]);
 
   useEffect(() => {
     if (previousPath.current === pathname) return;
@@ -189,15 +235,24 @@ export default function AppNavigation() {
         <div className="mx-auto flex h-14 max-w-lg items-center justify-around px-3">
           {tabs.map(({ href, label, icon: Icon }) => {
             const active = pathname === href || (href === "/inbox" && pathname.startsWith("/inbox/"));
+            const showUnreadBadge = href === "/inbox" && inboxUnreadCount > 0;
             return (
               <Link
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
+                aria-label={showUnreadBadge ? `Inbox, ${inboxUnreadCount} unread messages` : label}
                 className={`flex min-w-24 flex-col items-center justify-center gap-1 rounded-xl px-5 py-1 text-xs font-semibold ${active ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)] hover:text-[var(--foreground)]"}`}
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />
-                {label}
+                <span className="flex items-center gap-1">
+                  {label}
+                  {showUnreadBadge && (
+                    <span className="inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">
+                      {inboxUnreadCount > 99 ? "99+" : inboxUnreadCount}
+                    </span>
+                  )}
+                </span>
               </Link>
             );
           })}

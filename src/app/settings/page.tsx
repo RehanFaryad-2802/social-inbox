@@ -4,7 +4,13 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { Moon, Trash2 } from "lucide-react";
-import type { AppSettings } from "@/lib/app-settings";
+import { defaultAppSettings, isAppSettings, type AppSettings } from "@/lib/app-settings";
+import {
+  readLocalSettings,
+  saveLocalSettings,
+  storeLocalSettings,
+  syncPendingSettings,
+} from "@/lib/client-settings";
 import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
 import SectionPageHeader from "@/components/section-page-header";
@@ -29,43 +35,142 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [storageAvailable, setStorageAvailable] = useState(true);
+  const [localOnly, setLocalOnly] = useState(false);
   const userId = session?.user?.id;
 
   async function loadSettings() {
     const response = await fetch("/api/settings", { cache: "no-store" });
     const result = await response.json() as SettingsResponse;
+    if (response.status === 503 || (response.ok && result.storageAvailable === false)) {
+      const localSettings = userId ? readLocalSettings(userId) : null;
+      setSettings(localSettings ?? result.settings ?? defaultAppSettings);
+      setCacheStats({ items: 0, bytes: 0 });
+      setStorageAvailable(false);
+      setLocalOnly(true);
+      window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+      setError("");
+      return;
+    }
     if (!response.ok) throw new Error(result.error || "Could not load settings.");
     setSettings(result.settings);
     setCacheStats(result.cacheStats);
     setStorageAvailable(result.storageAvailable !== false);
-    setError(result.warning ?? "");
+    setLocalOnly(false);
+    window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+    window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
+    window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
+    window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+    setTheme(result.settings.theme);
+    setError("");
+    if (userId && result.storageAvailable !== false) {
+      storeLocalSettings(userId, result.settings);
+    }
   }
 
   useEffect(() => {
     if (status !== "authenticated") return;
     let active = true;
-    void fetch("/api/settings", { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as SettingsResponse;
-        if (!response.ok) throw new Error(result.error || "Could not load settings.");
+    const load = async () => {
+      try {
+        const syncedSettings = userId ? await syncPendingSettings(userId) : null;
         if (!active) return;
+        if (syncedSettings) {
+          setSettings(syncedSettings);
+          setStorageAvailable(true);
+          setLocalOnly(false);
+          window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+          window.localStorage.setItem("social-inbox-cache-enabled", String(syncedSettings.cacheEnabled));
+          window.localStorage.setItem("social-inbox-avatar-style", syncedSettings.avatarStyle);
+          window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+          setTheme(syncedSettings.theme);
+          setError("");
+          return;
+        }
+        const response = await fetch("/api/settings", { cache: "no-store" });
+        const result = await response.json() as SettingsResponse;
+        if (!active) return;
+        if (response.status === 503 || (response.ok && result.storageAvailable === false)) {
+          const localSettings = userId ? readLocalSettings(userId) : null;
+          setSettings(localSettings ?? result.settings ?? defaultAppSettings);
+          setCacheStats({ items: 0, bytes: 0 });
+          setStorageAvailable(false);
+          setLocalOnly(true);
+          window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+          setError("");
+          return;
+        }
+        if (!response.ok) throw new Error(result.error || "Could not load settings.");
         setSettings(result.settings);
         setCacheStats(result.cacheStats);
-        setStorageAvailable(result.storageAvailable !== false);
-        setError(result.warning ?? "");
-      })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Could not load settings.");
-      });
+        setStorageAvailable(true);
+        setLocalOnly(false);
+        window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+        window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
+        window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
+        window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+        setTheme(result.settings.theme);
+        setError("");
+        if (userId) storeLocalSettings(userId, result.settings);
+      } catch (cause) {
+        if (!active) return;
+        const localSettings = userId ? readLocalSettings(userId) : null;
+        if (localSettings) {
+          setSettings(localSettings);
+          setCacheStats({ items: 0, bytes: 0 });
+          setStorageAvailable(false);
+          setLocalOnly(true);
+          window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+          setError("");
+        } else {
+          setError(cause instanceof Error ? cause.message : "Could not load settings.");
+        }
+      }
+    };
+    void load();
     return () => {
       active = false;
     };
-  }, [status]);
+  }, [setTheme, status, userId]);
 
-  async function save(nextSettings: AppSettings) {
+  useEffect(() => {
+    const onSettingsSynced = (event: Event) => {
+      if (!(event instanceof CustomEvent) || !event.detail || typeof event.detail !== "object") return;
+      const detail = event.detail as { userId?: string; settings?: unknown };
+      if (detail.userId !== userId || !isAppSettings(detail.settings)) return;
+      setSettings(detail.settings);
+      setStorageAvailable(true);
+      setLocalOnly(false);
+      window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+      window.localStorage.setItem("social-inbox-cache-enabled", String(detail.settings.cacheEnabled));
+      window.localStorage.setItem("social-inbox-avatar-style", detail.settings.avatarStyle);
+      window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+      setTheme(detail.settings.theme);
+      setError("");
+    };
+    window.addEventListener("social-inbox-settings-synced", onSettingsSynced);
+    return () => window.removeEventListener("social-inbox-settings-synced", onSettingsSynced);
+  }, [setTheme, userId]);
+
+  async function save(nextSettings: AppSettings, changedSettings: Partial<AppSettings>) {
     setSaving(true);
     setError("");
+    if (!userId) {
+      setError("Sign in to save settings.");
+      setSaving(false);
+      return;
+    }
     try {
+      if (localOnly || !storageAvailable) {
+        const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
+        setSettings(localSettings);
+        setLocalOnly(true);
+        window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+        setTheme(localSettings.theme);
+        window.localStorage.setItem("social-inbox-cache-enabled", String(localSettings.cacheEnabled));
+        window.localStorage.setItem("social-inbox-avatar-style", localSettings.avatarStyle);
+        window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+        return;
+      }
       const response = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -79,9 +184,24 @@ export default function SettingsPage() {
         }),
       });
       const result = await response.json() as SettingsResponse;
+      if (response.status === 503) {
+        const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
+        setSettings(localSettings);
+        setStorageAvailable(false);
+        setLocalOnly(true);
+        window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+        setTheme(localSettings.theme);
+        window.localStorage.setItem("social-inbox-cache-enabled", String(localSettings.cacheEnabled));
+        window.localStorage.setItem("social-inbox-avatar-style", localSettings.avatarStyle);
+        window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+        return;
+      }
       if (!response.ok) throw new Error(result.error || "Could not save settings.");
       setSettings(result.settings);
       setStorageAvailable(result.storageAvailable !== false);
+      setLocalOnly(false);
+      window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+      storeLocalSettings(userId, result.settings);
       if (result.settings.theme) setTheme(result.settings.theme);
       window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
       window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
@@ -89,9 +209,24 @@ export default function SettingsPage() {
       if (settings?.cacheEnabled && !result.settings.cacheEnabled && userId) {
         await clearClientCache(userId);
       }
-      await loadSettings();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save settings.");
+      if (cause instanceof TypeError && userId) {
+        try {
+          const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
+          setSettings(localSettings);
+          setStorageAvailable(false);
+          setLocalOnly(true);
+          window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+          setTheme(localSettings.theme);
+          window.localStorage.setItem("social-inbox-cache-enabled", String(localSettings.cacheEnabled));
+          window.localStorage.setItem("social-inbox-avatar-style", localSettings.avatarStyle);
+          window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+        } catch (localError) {
+          setError(localError instanceof Error ? localError.message : "Could not save settings on this device.");
+        }
+      } else {
+        setError(cause instanceof Error ? cause.message : "Could not save settings.");
+      }
     } finally {
       setSaving(false);
     }
@@ -151,12 +286,17 @@ export default function SettingsPage() {
     );
   }
 
-  const update = (patch: Partial<AppSettings>) => void save({ ...settings, ...patch });
+  const update = (patch: Partial<AppSettings>) => void save({ ...settings, ...patch }, patch);
 
   return (
     <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
       <SectionPageHeader title="Settings" />
       <div className="mx-auto max-w-2xl px-3 sm:px-5">
+        {localOnly && (
+          <p role="status" className="mb-3 text-xs text-[var(--muted)]">
+            Settings saved on this device only
+          </p>
+        )}
         {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
 
         <div className="space-y-5">
@@ -170,7 +310,7 @@ export default function SettingsPage() {
                   type="checkbox"
                   checked={settings.cacheEnabled}
                   onChange={(event) => update({ cacheEnabled: event.target.checked })}
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 />
               </label>
               <label className="text-sm">
@@ -183,7 +323,7 @@ export default function SettingsPage() {
                       cacheRetentionDays: Number(event.target.value) as AppSettings["cacheRetentionDays"],
                     })
                   }
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 >
                   <option value={1}>1 day</option>
                   <option value={7}>7 days</option>
@@ -217,7 +357,7 @@ export default function SettingsPage() {
                   onChange={(event) => update({
                     refreshIntervalMinutes: Number(event.target.value) as AppSettings["refreshIntervalMinutes"],
                   })}
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 >
                   <option value={0}>Off</option>
                   <option value={1}>Every minute</option>
@@ -242,7 +382,7 @@ export default function SettingsPage() {
                       itemsPerPage: Number(event.target.value) as AppSettings["itemsPerPage"],
                     })
                   }
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 >
                   <option value={20}>20</option>
                   <option value={50}>50</option>
@@ -255,7 +395,7 @@ export default function SettingsPage() {
                   className={selectClass}
                   value={settings.theme}
                   onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })}
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 >
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
@@ -272,7 +412,7 @@ export default function SettingsPage() {
                       avatarStyle: event.target.value as AppSettings["avatarStyle"],
                     })
                   }
-                  disabled={saving || !storageAvailable}
+                  disabled={saving}
                 >
                   <option value="initials">Initials</option>
                   <option value="icon">Icon</option>

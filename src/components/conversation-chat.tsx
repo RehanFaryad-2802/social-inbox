@@ -28,6 +28,7 @@ type ConversationChatProps = {
   isSending: boolean;
   replyStatus: string;
   stateError: string;
+  currentTime: number;
   visibleCount: number;
   hasOlder: boolean;
   onLoadOlder: () => void;
@@ -57,6 +58,7 @@ export default function ConversationChat({
   isSending,
   replyStatus,
   stateError,
+  currentTime,
   visibleCount,
   hasOlder,
   onLoadOlder,
@@ -69,6 +71,33 @@ export default function ConversationChat({
   const messagesContainer = useRef<HTMLDivElement>(null);
   const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
   const visibleMessages = conversation.messages.slice(-visibleCount);
+  const dateGroups = visibleMessages.reduce<Array<{
+    label: string;
+    items: Array<{ message: InboxMessage; index: number }>;
+  }>>((groups, message, index) => {
+    const label = messageDateLabel(message.time);
+    const currentGroup = groups[groups.length - 1];
+    if (currentGroup?.label === label) {
+      currentGroup.items.push({ message, index });
+    } else {
+      groups.push({ label, items: [{ message, index }] });
+    }
+    return groups;
+  }, []);
+  const isMetaConversation =
+    conversation.platform === "facebook" || conversation.platform === "instagram";
+  const lastIncomingMessage = [...conversation.messages]
+    .reverse()
+    .find((message) => message.senderName !== "You");
+  const lastIncomingTime = lastIncomingMessage ? Date.parse(lastIncomingMessage.time) : Number.NaN;
+  const replyWindowRemaining = Number.isFinite(lastIncomingTime)
+    ? lastIncomingTime + 24 * 60 * 60 * 1000 - currentTime
+    : 0;
+  const minutesRemaining = Math.ceil(replyWindowRemaining / 60_000);
+  const replyWindowOpen = !isMetaConversation || (currentTime > 0 && replyWindowRemaining > 0);
+  const replyWindowHint = isMetaConversation && currentTime > 0 && replyWindowOpen
+    ? `Reply window closes in ${Math.floor(minutesRemaining / 60)}h ${minutesRemaining % 60}m`
+    : null;
 
   useEffect(() => {
     const container = messagesContainer.current;
@@ -135,57 +164,74 @@ export default function ConversationChat({
         </button>
       </header>
 
-      <div ref={messagesContainer} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50 px-3 py-4">
+      <div ref={messagesContainer} className="min-h-0 flex-1 overflow-y-auto bg-slate-50 px-3 py-1.5">
         {(hasOlder || conversation.messages.length > visibleMessages.length) && (
-          <div className="text-center">
+          <div className="pb-2 text-center">
             <button type="button" onClick={loadOlder} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600">
               Load older messages
             </button>
           </div>
         )}
-        {visibleMessages.map((message, index) => {
-          const dateLabel = messageDateLabel(message.time);
-          const previousMessage = visibleMessages[index - 1];
-          const showDate =
-            index === 0 || messageDateLabel(previousMessage?.time ?? "") !== dateLabel;
-          const isMe = message.senderName === "You";
+        {dateGroups.map((group) => (
+          <div key={`${group.label}-${group.items[0]?.message.id}`} className="pb-2">
+            <div className="sticky top-0 z-10 flex justify-center py-0.5">
+              <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] text-slate-500 shadow-sm backdrop-blur">
+                {group.label}
+              </span>
+            </div>
+            {group.items.map(({ message, index }) => {
+              const previousMessage = visibleMessages[index - 1];
+              const nextMessage = visibleMessages[index + 1];
+              const isMe = message.senderName === "You";
+              const previousIsSameSender =
+                previousMessage?.senderName === message.senderName &&
+                messageDateLabel(previousMessage.time) === group.label;
+              const nextIsSameSender =
+                nextMessage?.senderName === message.senderName &&
+                messageDateLabel(nextMessage.time) === group.label;
+              const showAvatar = !previousIsSameSender;
+              const time = message.time && !Number.isNaN(Date.parse(message.time))
+                ? new Date(message.time).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })
+                : "";
           return (
-            <div key={`${message.platform}-${message.id}`}>
-              {showDate && (
-                <div className="my-3 flex justify-center">
-                  <span className="rounded-full bg-white px-3 py-1 text-[11px] text-slate-500 shadow-sm">
-                    {dateLabel}
-                  </span>
-                </div>
-              )}
-              <div className={`flex items-end gap-2 ${isMe ? "justify-end" : "justify-start"}`}>
+            <div
+              key={`${message.platform}-${message.id}`}
+              className={previousIsSameSender ? "mt-0.5" : "mt-1"}
+            >
+              <div className={`flex items-end gap-1.5 ${isMe ? "justify-end" : "justify-start"}`}>
                 {!isMe && (
-                  <Avatar name={message.senderName} src={message.senderPhoto} className="h-7 w-7 text-[10px]" />
+                  showAvatar
+                    ? <Avatar name={message.senderName} src={message.senderPhoto} className="h-6 w-6 shrink-0 text-[9px]" />
+                    : <span className="h-6 w-6 shrink-0" aria-hidden="true" />
                 )}
                 <div
-                  className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${
+                  className={`max-w-[85%] rounded-2xl px-2.5 py-1.5 text-sm ${
                     isMe
-                      ? "rounded-br-sm bg-blue-600 text-white"
-                      : "rounded-bl-sm border border-slate-200 bg-white text-slate-800"
+                      ? `bg-blue-600 text-white ${previousIsSameSender ? "rounded-tr-md" : ""} ${nextIsSameSender ? "rounded-br-lg" : "rounded-br-sm"}`
+                      : `border border-slate-200 bg-white text-slate-800 ${previousIsSameSender ? "rounded-tl-md" : ""} ${nextIsSameSender ? "rounded-bl-lg" : "rounded-bl-sm"}`
                   }`}
                 >
-                  <p>{message.text}</p>
-                  <time className={`mt-1 block text-right text-[10px] ${isMe ? "text-blue-100" : "text-slate-400"}`}>
-                    {message.time && !Number.isNaN(Date.parse(message.time))
-                      ? new Date(message.time).toLocaleTimeString([], {
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })
-                      : ""}
-                  </time>
+                  <p className="whitespace-pre-wrap break-words">
+                    {message.text}
+                    {time && (
+                      <time className={`ml-2 inline-block align-baseline text-[9px] leading-none ${isMe ? "text-blue-100" : "text-slate-400"}`}>
+                        {time}
+                      </time>
+                    )}
+                  </p>
                 </div>
-                {isMe && (
-                  <Avatar name="You" className="h-7 w-7 text-[10px]" />
+                {isMe && showAvatar && (
+                  <Avatar name="You" className="h-6 w-6 shrink-0 text-[9px]" />
                 )}
               </div>
             </div>
           );
-        })}
+            })}
+          </div>
+        ))}
       </div>
 
       {stateError && (
@@ -204,12 +250,20 @@ export default function ConversationChat({
         </p>
       )}
       <form
-        className="shrink-0 space-y-2 border-t border-slate-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-3"
+        className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-3"
         onSubmit={(event) => {
           event.preventDefault();
           onSend();
         }}
       >
+        {!replyWindowOpen && (
+          <p role="status" className="text-xs text-slate-500">
+            You can&apos;t reply here: Messenger only allows replies within 24 hours of their last message. It reopens when they message you again.
+          </p>
+        )}
+        {replyWindowHint && (
+          <p className="text-[11px] text-slate-500">{replyWindowHint}</p>
+        )}
         {savedReplies.length > 0 && (
           <select
             aria-label="Choose a saved reply"
@@ -230,14 +284,15 @@ export default function ConversationChat({
         <div className="flex gap-2">
           <input
             value={replyText}
+            disabled={!replyWindowOpen || isSending}
             onChange={(event) => onReplyTextChange(event.target.value)}
             placeholder={`Message ${conversation.senderName}...`}
             aria-label={`Reply to ${conversation.senderName}`}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
           />
           <button
             type="submit"
-            disabled={isSending || !replyText.trim()}
+            disabled={isSending || !replyWindowOpen || !replyText.trim()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Send className="h-4 w-4" />

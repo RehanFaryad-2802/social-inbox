@@ -3,6 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useSession } from "next-auth/react";
+import { isAppSettings, type AppSettings } from "@/lib/app-settings";
+import {
+  hasPendingSettings,
+  storeLocalSettings,
+  syncPendingSettings,
+} from "@/lib/client-settings";
 
 export type ThemeChoice = "light" | "dark" | "system";
 
@@ -43,27 +49,59 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status !== "authenticated") return;
     let active = true;
-    void fetch("/api/settings", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const result = await response.json();
-        if (active && (result.settings?.theme === "light" ||
-          result.settings?.theme === "dark" ||
-          result.settings?.theme === "system")) {
-          window.localStorage.setItem(
-            "social-inbox-settings-storage-available",
-            String(result.storageAvailable !== false),
-          );
-          setTheme(result.settings.theme);
-          if (typeof result.settings.avatarStyle === "string") {
-            window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
-            window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
-          }
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const applySettings = (settings: AppSettings) => {
+      setTheme(settings.theme);
+      window.localStorage.setItem("social-inbox-cache-enabled", String(settings.cacheEnabled));
+      window.localStorage.setItem("social-inbox-avatar-style", settings.avatarStyle);
+      window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
+    };
+    const refreshSettings = async () => {
+      try {
+        const syncedSettings = await syncPendingSettings(userId);
+        if (!active) return;
+        if (syncedSettings) {
+          window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+          applySettings(syncedSettings);
+          return;
         }
-      })
-      .catch(() => undefined);
+        if (hasPendingSettings(userId)) {
+          return;
+        }
+
+        const response = await fetch("/api/settings", { cache: "no-store" });
+        if (response.status === 503) {
+          window.localStorage.setItem("social-inbox-settings-storage-available", "false");
+          return;
+        }
+        if (!response.ok) return;
+        const result = await response.json() as {
+          settings?: unknown;
+          storageAvailable?: boolean;
+        };
+        if (!active || !isAppSettings(result.settings)) return;
+        window.localStorage.setItem(
+          "social-inbox-settings-storage-available",
+          String(result.storageAvailable !== false),
+        );
+        storeLocalSettings(userId, result.settings);
+        applySettings(result.settings);
+      } catch {
+        return;
+      }
+    };
+
+    void refreshSettings();
+    window.addEventListener("focus", refreshSettings);
+    window.addEventListener("online", refreshSettings);
+    const retryTimer = window.setInterval(() => void refreshSettings(), 5 * 60_000);
     return () => {
       active = false;
+      window.removeEventListener("focus", refreshSettings);
+      window.removeEventListener("online", refreshSettings);
+      window.clearInterval(retryTimer);
     };
   }, [status, session?.user?.id, setTheme]);
 

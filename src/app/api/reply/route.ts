@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
 
-  let body: { message?: InboxMessage; text?: string };
+  let body: { message?: InboxMessage; text?: string; lastIncomingTime?: string };
   try {
     body = await request.json();
   } catch {
@@ -46,6 +46,23 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  const isMetaDirectMessage =
+    message.type === "dm" &&
+    (message.platform === "facebook" || message.platform === "instagram");
+  if (isMetaDirectMessage) {
+    const lastIncomingTime = typeof body.lastIncomingTime === "string"
+      ? Date.parse(body.lastIncomingTime)
+      : Number.NaN;
+    if (!Number.isFinite(lastIncomingTime) || Date.now() - lastIncomingTime >= 24 * 60 * 60 * 1000) {
+      return NextResponse.json(
+        {
+          error:
+            "You can't reply here: Messenger only allows replies within 24 hours of their last message. It reopens when they message you again.",
+        },
+        { status: 403 },
+      );
+    }
+  }
 
   try {
     const accounts = await getAccounts(session.user.id, providerFor(message.platform));
@@ -70,10 +87,15 @@ export async function POST(request: Request) {
       ? lastError
       : new Error(`The ${message.platform} reply could not be sent.`);
   } catch (error) {
+    if (message.platform === "facebook" || message.platform === "instagram") {
+      console.error(`Meta ${message.platform} reply failed:`, error);
+    }
     return NextResponse.json(
       {
         error:
-          error instanceof Error
+          message.platform === "facebook" || message.platform === "instagram"
+            ? "Couldn't send your message. Meta may not allow this reply right now. Your draft is still here."
+            : error instanceof Error
             ? error.message
             : `The ${message.platform} reply could not be sent.`,
       },
