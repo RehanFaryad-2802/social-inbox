@@ -36,6 +36,24 @@ type PlatformStatus = {
   message?: string;
 };
 
+type PlatformFallback = {
+  lastSyncedAt?: string;
+  reason: string;
+};
+
+function latestSyncAt(times: string[]) {
+  const parsed = times.map((time) => Date.parse(time)).filter(Number.isFinite);
+  return parsed.length > 0 ? new Date(Math.max(...parsed)).toISOString() : undefined;
+}
+
+function oldestSyncAt(times: Array<string | undefined>) {
+  const parsed = times
+    .filter((time): time is string => Boolean(time))
+    .map((time) => Date.parse(time))
+    .filter(Number.isFinite);
+  return parsed.length > 0 ? new Date(Math.min(...parsed)).toISOString() : undefined;
+}
+
 function simpleError(error: unknown) {
   if (error instanceof Error) return error.message;
   return "This account could not be loaded.";
@@ -165,26 +183,30 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
       try {
         const adapter = platforms[platform];
         const comments = await adapter.fetchMessages(account);
-        await writeCachedItems(
-          userId,
-          platform,
-          "comments",
-          comments.map((message) => ({
-            id: message.id,
-            parentId: message.postId,
-            sortTime: message.time,
-            data: message,
-          })),
-        );
-        if (!commentsOnly && adapter.fetchDirectMessages) {
-          const dms = await adapter.fetchDirectMessages(account);
-          await writeCachedItems(
+        const dms = !commentsOnly && adapter.fetchDirectMessages
+          ? await adapter.fetchDirectMessages(account)
+          : null;
+        await Promise.all([
+          writeCachedItems(
             userId,
             platform,
-            "dms",
-            dms.map((message) => ({ id: message.id, sortTime: message.time, data: message })),
-          );
-        }
+            "comments",
+            comments.map((message) => ({
+              id: message.id,
+              parentId: message.postId,
+              sortTime: message.time,
+              data: message,
+            })),
+          ),
+          dms
+            ? writeCachedItems(
+                userId,
+                platform,
+                "dms",
+                dms.map((message) => ({ id: message.id, sortTime: message.time, data: message })),
+              )
+            : Promise.resolve(),
+        ]);
       } catch (error) {
         console.error(`Background ${platform} inbox refresh failed:`, error);
         await markExpiredToken(platform, account, error);
@@ -250,6 +272,12 @@ export async function GET(request: Request) {
   const messages: InboxMessage[] = [];
   const errors: PlatformError[] = [];
   const connected: PlatformName[] = [];
+  const fallbacks: Partial<Record<PlatformName, PlatformFallback>> = {};
+  type CachedInboxRows = Awaited<ReturnType<typeof readCachedItems<InboxMessage>>>;
+  let fallbackCacheLoaded = false;
+  const fallbackRows: Partial<Record<PlatformName, { comments: CachedInboxRows; dms: CachedInboxRows }>> = {};
+  let fallbackCommentSync: Awaited<ReturnType<typeof readCacheSync>> = [];
+  let fallbackDmSync: Awaited<ReturnType<typeof readCacheSync>> = [];
   const platformStatuses: Record<PlatformName, PlatformStatus> = {
     youtube: { status: "not_connected" },
     facebook: { status: "not_connected" },
@@ -262,6 +290,56 @@ export async function GET(request: Request) {
       message: "Inbox settings and server cache need the Supabase cache/settings migration. Using the default page size for now.",
     });
   }
+
+  const loadFallbackCache = async () => {
+    if (fallbackCacheLoaded) return;
+    fallbackCacheLoaded = true;
+    try {
+      const [platformRows, commentSync, dmSync] = await Promise.all([
+        Promise.all(jobs.map(async ({ platform }) => {
+          const [comments, dms] = await Promise.all([
+            readCachedItems<InboxMessage>(userId, "comments", { platform, limit: 1_000 }),
+            readCachedItems<InboxMessage>(userId, "dms", { platform, limit: 1_000 }),
+          ]);
+          return [platform, { comments, dms }] as const;
+        })),
+        readCacheSync(userId, "comments"),
+        readCacheSync(userId, "dms"),
+      ]);
+      for (const [platform, rows] of platformRows) fallbackRows[platform] = rows;
+      fallbackCommentSync = commentSync;
+      fallbackDmSync = dmSync;
+    } catch (error) {
+      console.error("Could not read saved inbox data for live-refresh fallback:", error);
+      errors.push({
+        platform: "youtube",
+        message: `Saved inbox data could not be loaded: ${simpleError(error)}`,
+        kind: "notice",
+      });
+    }
+  };
+  if (forceRefresh) await loadFallbackCache();
+
+  const addSavedFallback = (
+    platform: PlatformName,
+    entity: "comments" | "dms",
+    reason: string,
+  ) => {
+    const savedRows = fallbackRows[platform]?.[entity] ?? [];
+    const syncRows = entity === "comments" ? fallbackCommentSync : fallbackDmSync;
+    messages.push(
+      ...savedRows
+        .map((row) => row.item.data),
+    );
+    const lastSyncedAt =
+      syncRows.find((row) => row.platform === platform)?.lastSyncedAt ??
+      savedRows[0]?.lastSyncedAt;
+    const previous = fallbacks[platform];
+    fallbacks[platform] = {
+      lastSyncedAt: oldestSyncAt([previous?.lastSyncedAt, lastSyncedAt]),
+      reason: previous ? `${previous.reason}; ${reason}` : reason,
+    };
+  };
 
   if (!forceRefresh) {
     try {
@@ -319,8 +397,9 @@ export async function GET(request: Request) {
                 ...(commentsOnly ? [] : directMessages),
                 ...commentMessages.slice(offset, offset + pageSize),
               ].sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
-        const syncTimes = [...commentSync, ...dmSync].map((row) => Date.parse(row.lastSyncedAt) || 0);
-        if (syncTimes.some((time) => Date.now() - time > 60_000)) {
+        const syncTimes = [...commentSync, ...dmSync].map((row) => row.lastSyncedAt);
+        const lastSyncedAt = latestSyncAt(syncTimes);
+        if (syncTimes.some((time) => Date.now() - (Date.parse(time) || 0) > 60_000)) {
           after(() => refreshInboxCache(userId, commentsOnly && !dmsOnly));
         }
         return NextResponse.json(
@@ -333,7 +412,8 @@ export async function GET(request: Request) {
             errors: cachedErrors,
             stateError,
             unreadCount,
-            lastUpdated: new Date(Math.min(...syncTimes)).toISOString(),
+            lastSyncedAt: lastSyncedAt ?? null,
+            lastUpdated: lastSyncedAt ?? null,
             nextCursor: requestedConversation
               ? offset + pageSize < allCachedMessages.length ? String(offset + pageSize) : null
               : !dmsOnly && offset + pageSize < commentMessages.length
@@ -352,6 +432,8 @@ export async function GET(request: Request) {
     }
   }
 
+  if (!fallbackCacheLoaded) await loadFallbackCache();
+
   await Promise.all(
     jobs.map(async ({ platform, accountPlatform }) => {
       let accounts: Awaited<ReturnType<typeof getAccounts>>;
@@ -363,6 +445,8 @@ export async function GET(request: Request) {
           platform,
           message: simpleError(error),
         });
+        addSavedFallback(platform, "comments", simpleError(error));
+        if (!commentsOnly) addSavedFallback(platform, "dms", simpleError(error));
         return;
       }
 
@@ -377,6 +461,7 @@ export async function GET(request: Request) {
             messages.push(...(await adapter.fetchMessages(account)));
           } catch (error) {
             const expired = await markExpiredToken(platform, account, error);
+            addSavedFallback(platform, "comments", simpleError(error));
             if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(error) };
             errors.push({
               platform,
@@ -401,6 +486,7 @@ export async function GET(request: Request) {
           messages.push(...contentResult.value);
         } else {
           const expired = await markExpiredToken(platform, account, contentResult.reason);
+          addSavedFallback(platform, "comments", simpleError(contentResult.reason));
           if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(contentResult.reason) };
           errors.push({
             platform,
@@ -418,6 +504,7 @@ export async function GET(request: Request) {
           messages.push(...directMessageResult.value);
         } else {
           const expired = await markExpiredToken(platform, account, directMessageResult.reason);
+          addSavedFallback(platform, "dms", simpleError(directMessageResult.reason));
           if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(directMessageResult.reason) };
           errors.push({
             platform,
@@ -458,7 +545,7 @@ export async function GET(request: Request) {
     (message) => !message.isRead && !(message.type === "dm" && message.senderName === "You"),
   ).length;
   try {
-    await Promise.all(connected.map(async (platform) => {
+    await Promise.all(connected.filter((platform) => !fallbacks[platform]).map(async (platform) => {
       const platformComments = messages
         .filter((message) => message.platform === platform && message.type === "comment")
         .map((message) => ({
@@ -513,12 +600,22 @@ export async function GET(request: Request) {
           ...(commentsOnly ? [] : directMessages),
           ...commentMessages.slice(offset, offset + pageSize),
         ].sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+  const liveSyncAt = new Date().toISOString();
+  const lastSyncedAt = latestSyncAt([
+    ...connected
+      .filter((platform) => !fallbacks[platform])
+      .map(() => liveSyncAt),
+    ...Object.values(fallbacks)
+      .map((fallback) => fallback?.lastSyncedAt)
+      .filter((time): time is string => Boolean(time)),
+  ]);
 
   return NextResponse.json(
     {
       messages: pageMessages,
       connected: [...new Set(connected)],
       platformStatuses,
+      fallbacks,
       errors,
       stateError,
       unreadCount,
@@ -527,7 +624,8 @@ export async function GET(request: Request) {
         : !dmsOnly && offset + pageSize < commentMessages.length
           ? String(offset + pageSize)
           : null,
-      lastUpdated: new Date().toISOString(),
+      lastSyncedAt: lastSyncedAt ?? null,
+      lastUpdated: lastSyncedAt ?? null,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

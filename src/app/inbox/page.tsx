@@ -44,7 +44,12 @@ type InboxResponse = {
   platformStatuses?: Record<PlatformName, { status: ConnectionStatus; message?: string }>;
   unreadCount?: number;
   nextCursor?: string | null;
+  lastSyncedAt?: string | null;
   lastUpdated?: string;
+  fallbacks?: Partial<Record<PlatformName, {
+    lastSyncedAt?: string;
+    reason: string;
+  }>>;
   errors: Array<{
     platform: PlatformName;
     message: string;
@@ -66,6 +71,12 @@ type StateAction = "read" | "star" | "unstar" | "done" | "undone" | "replied";
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
 type InboxFilters = SavedInboxFilters;
+
+function shortReason(reason: string) {
+  const compact = reason.replace(/\s+/g, " ").trim();
+  return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact;
+}
+
 type InboxRow =
   | { kind: "heading"; key: string; label: string; count: number }
   | { kind: "comment"; key: string; time: number; message: InboxMessage }
@@ -152,7 +163,7 @@ export default function InboxPage() {
   const [savedReplies, setSavedReplies] = useState<SavedReply[]>([]);
   const [newSavedReply, setNewSavedReply] = useState("");
   const [savedReplyError, setSavedReplyError] = useState("");
-  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [refreshIntervalMinutes, setRefreshIntervalMinutes] = useState(5);
   const [cacheEnabled, setCacheEnabled] = useState(
     () => typeof window === "undefined" || window.localStorage.getItem("social-inbox-cache-enabled") !== "false",
@@ -400,7 +411,8 @@ export default function InboxPage() {
         }
       }
       setNextCursor(result.nextCursor ?? null);
-      setLastUpdated(Date.parse(result.lastUpdated ?? "") || Date.now());
+      const syncedAt = Date.parse(result.lastSyncedAt ?? result.lastUpdated ?? "");
+      setLastSyncedAt(Number.isFinite(syncedAt) ? syncedAt : null);
     } catch {
       setData((current) => ({
         messages: current?.messages ?? [],
@@ -432,7 +444,10 @@ export default function InboxPage() {
         if (active && cached && cacheEnabled) {
           setData(cached.data);
           setNextCursor(cached.data.nextCursor ?? null);
-          setLastUpdated(Date.parse(cached.data.lastUpdated ?? "") || cached.savedAt);
+          const syncedAt = Date.parse(
+            cached.data.lastSyncedAt ?? cached.data.lastUpdated ?? "",
+          );
+          setLastSyncedAt(Number.isFinite(syncedAt) ? syncedAt : cached.savedAt);
         }
       })
       .catch((error: unknown) => {
@@ -790,42 +805,25 @@ export default function InboxPage() {
     sortOrder !== "newest",
   ].filter(Boolean).length;
 
-  function applyFilters() {
-    setPlatformFilter(draftFilters.platform);
-    setTypeFilter(draftFilters.type);
-    setReadFilter(draftFilters.read);
-    setStatusFilter(draftFilters.status);
-    setDateFilter(draftFilters.date);
-    setSortOrder(draftFilters.sort);
+  function updateFilters(filters: InboxFilters) {
+    setDraftFilters(filters);
+    setPlatformFilter(filters.platform);
+    setTypeFilter(filters.type);
+    setReadFilter(filters.read);
+    setStatusFilter(filters.status);
+    setDateFilter(filters.date);
+    setSortOrder(filters.sort);
     setSelectedConversationKey(null);
     setSelectedMessageKey("");
-    setSidebarOpen(false);
   }
 
   function resetFilters() {
-    setDraftFilters(defaultInboxFilters);
-    setPlatformFilter(defaultInboxFilters.platform);
-    setTypeFilter(defaultInboxFilters.type);
-    setReadFilter(defaultInboxFilters.read);
-    setStatusFilter(defaultInboxFilters.status);
-    setDateFilter(defaultInboxFilters.date);
-    setSortOrder(defaultInboxFilters.sort);
-    setSelectedConversationKey(null);
-    setSelectedMessageKey("");
+    updateFilters(defaultInboxFilters);
     setSidebarOpen(false);
   }
 
   function resetToDefault() {
-    const saved = filterDefaults.defaultFilters;
-    setDraftFilters(saved);
-    setPlatformFilter(saved.platform);
-    setTypeFilter(saved.type);
-    setReadFilter(saved.read);
-    setStatusFilter(saved.status);
-    setDateFilter(saved.date);
-    setSortOrder(saved.sort);
-    setSelectedConversationKey(null);
-    setSelectedMessageKey("");
+    updateFilters(filterDefaults.defaultFilters);
     setSidebarOpen(false);
   }
 
@@ -913,11 +911,9 @@ export default function InboxPage() {
             <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">
               Inbox{unreadCount > 0 && <span className="ml-1.5 text-sm font-semibold text-[var(--muted)]">({unreadCount})</span>}
             </h1>
-            {lastUpdated && (
-              <span className="truncate text-[11px] text-[var(--muted)]">
-                Last updated {new Date(lastUpdated).toLocaleTimeString()}
-              </span>
-            )}
+            <span className="truncate text-[11px] text-[var(--muted)]">
+              Last synced: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : "—"}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-1 overflow-visible">
             <button
@@ -955,6 +951,50 @@ export default function InboxPage() {
             </button>
           </div>
         </div>
+        {(["facebook", "instagram"] as const).map((platform) =>
+          data?.platformStatuses?.[platform]?.status === "not_connected" ? (
+            <div
+              key={`disconnected-${platform}`}
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[var(--surface)] px-3 py-2 text-xs text-[var(--muted)]"
+            >
+              <span>
+                <strong className="capitalize">{platform}</strong> not connected for this account.
+                {" "}Connect in Settings → Connections.
+              </span>
+              <Link
+                href="/api/connect/facebook"
+                className="shrink-0 rounded-md border border-[var(--border)] bg-white px-2.5 py-1.5 font-semibold text-[var(--foreground)]"
+              >
+                Connect
+              </Link>
+            </div>
+          ) : null,
+        )}
+        {data?.fallbacks && Object.entries(data.fallbacks).map(([platform, fallback]) => (
+          fallback && (
+            <div
+              key={`fallback-${platform}`}
+              role="status"
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              <span className="min-w-0">
+                <strong className="capitalize">{platform}</strong>:{" "}
+                {fallback.lastSyncedAt
+                  ? `Showing saved data from ${new Date(fallback.lastSyncedAt).toLocaleString()}.`
+                  : "No saved data is available."}{" "}
+                Live refresh failed: {shortReason(fallback.reason)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadInbox(true)}
+                disabled={loading}
+                className="shrink-0 rounded-md border border-amber-400 bg-white px-2.5 py-1.5 font-semibold disabled:opacity-50"
+              >
+                {loading ? "Refreshing..." : "Refresh now"}
+              </button>
+            </div>
+          )
+        ))}
         {data?.errors.map((error, index) => (
           <div
             key={`${error.platform}-${error.kind || "error"}-${index}`}
@@ -1008,8 +1048,7 @@ export default function InboxPage() {
               typeCounts={typeCounts}
               statusCounts={statusCounts}
               readCounts={readCounts}
-              onChange={setDraftFilters}
-              onApply={applyFilters}
+              onChange={updateFilters}
               onReset={resetFilters}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
@@ -1599,8 +1638,7 @@ export default function InboxPage() {
               typeCounts={typeCounts}
               statusCounts={statusCounts}
               readCounts={readCounts}
-              onChange={setDraftFilters}
-              onApply={applyFilters}
+              onChange={updateFilters}
               onReset={resetFilters}
               onSaveAsDefault={() => void filterDefaults.saveDefault(draftFilters)}
               onResetToDefault={resetToDefault}
@@ -1628,7 +1666,6 @@ function InboxFilterSidebar({
   statusCounts,
   readCounts,
   onChange,
-  onApply,
   onReset,
   onSaveAsDefault,
   onResetToDefault,
@@ -1644,7 +1681,6 @@ function InboxFilterSidebar({
   statusCounts: Record<StatusFilter, number>;
   readCounts: Record<ReadFilter, number>;
   onChange: (filters: InboxFilters) => void;
-  onApply: () => void;
   onReset: () => void;
   onSaveAsDefault: () => void;
   onResetToDefault: () => void;
@@ -1739,9 +1775,6 @@ function InboxFilterSidebar({
       <div className="flex gap-2 border-t border-[var(--border)] pt-3">
         <button type="button" onClick={onReset} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--foreground)]">
           Reset
-        </button>
-        <button type="button" onClick={onApply} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
-          Apply
         </button>
       </div>
     </div>
