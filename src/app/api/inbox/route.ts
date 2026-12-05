@@ -183,7 +183,7 @@ async function applyMessageStates(userId: string, messages: InboxMessage[]) {
     for (const message of messages) {
       const state = stateByMessage.get(`${message.platform}:${message.id}`);
       message.isRead = message.platform === "gmail"
-        ? Boolean(message.isRead || state?.is_read)
+        ? Boolean(message.isRead)
         : state?.is_read ?? false;
       message.isDone = state?.is_done ?? false;
       message.isStarred = state?.is_starred ?? false;
