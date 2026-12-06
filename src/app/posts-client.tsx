@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import AuthButtons from "@/components/auth-buttons";
+import LoggedOutLanding from "@/components/logged-out-landing";
 import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import DropdownMenu from "@/components/dropdown-menu";
 import PostDetail from "@/components/post-detail";
@@ -87,8 +87,10 @@ function formatTime(value: string) {
 
 export default function PostsClient({
   initialPost,
+  authError,
 }: {
   initialPost: { id: string; platform: PlatformName } | null;
+  authError: string | null;
 }) {
   const { data: session, status } = useSession();
   const userId = session?.user?.id;
@@ -604,6 +606,10 @@ export default function PostsClient({
     }
   }, [filters.platform, filters.unreadCommentsOnly, filtersReady, loadUnreadCommentPostKeys, unreadPostKeys]);
 
+  if (status === "unauthenticated") {
+    return <LoggedOutLanding authError={authError} />;
+  }
+
   return (
     <main
       ref={postListRef}
@@ -615,12 +621,6 @@ export default function PostsClient({
             <div className="h-7 w-40 rounded bg-slate-200" />
             <div className="h-48 rounded-xl bg-white" />
           </div>
-        ) : !session ? (
-          <section className="mx-auto mt-12 max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h1 className="text-2xl font-bold text-slate-950">Sign in to Social Inbox</h1>
-            <p className="mt-2 text-sm text-slate-600">Connect your social accounts to see your posts.</p>
-            <div className="mt-5"><AuthButtons /></div>
-          </section>
         ) : (
           <>
             <div className="mb-1 flex min-w-0 items-center justify-between gap-2">

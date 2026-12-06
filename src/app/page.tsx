@@ -14,8 +14,9 @@ async function PostsContent({
   const query = await searchParams;
   const id = typeof query.post === "string" ? query.post : null;
   const platform = isPlatform(query.platform) ? query.platform : null;
+  const authError = typeof query.error === "string" ? query.error : null;
 
-  return <PostsClient initialPost={id && platform ? { id, platform } : null} />;
+  return <PostsClient initialPost={id && platform ? { id, platform } : null} authError={authError} />;
 }
 
 export default function PostsPage({ searchParams }: PageProps<"/">) {

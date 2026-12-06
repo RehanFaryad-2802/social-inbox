@@ -35,7 +35,7 @@ const accountLinks = [
 
 export default function AppNavigation() {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { unreadCount: inboxUnreadCount } = useUnreadCount();
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
@@ -95,6 +95,17 @@ export default function AppNavigation() {
   }, [accountPanelOpen]);
 
   const closePanel = () => setAccountPanelOpen(false);
+  if (pathname === "/" && status === "unauthenticated") {
+    return (
+      <header className="app-header landing-header">
+        <div className="landing-header-inner">
+          <Link href="/" className="landing-header-brand">Social Inbox</Link>
+          <Link href="/privacy" className="landing-header-privacy">Privacy</Link>
+        </div>
+      </header>
+    );
+  }
+
   const accountPanel = accountPanelOpen && typeof document !== "undefined"
     ? createPortal(
         <div className="fixed inset-0 z-[70]" aria-label="Account panel">
