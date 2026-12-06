@@ -1663,7 +1663,7 @@ export default function InboxPage() {
                   </label>
                   <div
                     ref={inboxListRef}
-                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(16px+env(safe-area-inset-bottom))] md:pb-0"
                   >
                     {loading && allMessages.length === 0 && (
                       <div className="space-y-3" aria-label="Loading conversations">
@@ -1735,7 +1735,7 @@ export default function InboxPage() {
             </div>
             <div
               ref={inboxListRef}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(16px+env(safe-area-inset-bottom))] md:pb-0"
             >
               {loading && allMessages.length === 0 && (
                 <div className="space-y-3" aria-label="Loading inbox">
@@ -2082,7 +2082,7 @@ export default function InboxPage() {
                             </select>
                           )}
                           <form
-                            className="flex flex-wrap gap-2"
+                            className="flex flex-wrap items-start gap-2"
                             onSubmit={(event) => {
                               event.preventDefault();
                               void sendReply(message);
@@ -2112,16 +2112,18 @@ export default function InboxPage() {
                                 setReplyStatus((current) => ({ ...current, [key]: "" }));
                               }}
                             >
-                              <input
+                              <textarea
                                 autoFocus
                                 value={replyText[`${message.platform}-${message.id}`] ?? ""}
+                                rows={1}
                                 onChange={(event) => {
                                   const key = `${message.platform}-${message.id}`;
                                   setReplyText((current) => ({ ...current, [key]: event.target.value }));
                                   setReplyStatus((current) => ({ ...current, [key]: "" }));
                                 }}
                                 placeholder={`Reply on ${message.platform}...`}
-                                className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
+                                style={{ minHeight: "calc(1.4em + 12px)", maxHeight: "calc(6 * 1.4em + 12px)" }}
+                                className="min-h-0 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-1.5 text-sm leading-[1.4] text-[var(--foreground)] outline-none placeholder:text-[var(--muted)]"
                               />
                             </AiReplySuggestions>
                             <button

@@ -357,7 +357,6 @@ export function GmailThreadView({
               lastMessageId={latestReplyId || latest.id}
               messages={aiMessages}
               value={replyText}
-              multiline
               className="relative w-full"
               onApply={onReplyTextChange}
             >
@@ -368,8 +367,9 @@ export function GmailThreadView({
                 onChange={(event) => onReplyTextChange(event.target.value)}
                 placeholder="Write your reply..."
                 aria-label="Reply to this Gmail thread"
-                rows={3}
-                className="w-full resize-y rounded-lg border border-slate-200 py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:bg-slate-100"
+                rows={1}
+                style={{ minHeight: "calc(1.4em + 12px)", maxHeight: "calc(6 * 1.4em + 12px)" }}
+                className="min-h-0 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-1.5 text-sm leading-[1.4] text-[var(--foreground)] outline-none placeholder:text-[var(--muted)] disabled:opacity-60"
               />
             </AiReplySuggestions>
             <div className="flex justify-end gap-2">

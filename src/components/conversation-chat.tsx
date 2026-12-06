@@ -319,7 +319,7 @@ export default function ConversationChat({
             ))}
           </select>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <AiReplySuggestions
             platform={conversation.platform}
             kind="dm"
@@ -334,13 +334,15 @@ export default function ConversationChat({
             blocked={!replyWindowOpen}
             onApply={onReplyTextChange}
           >
-            <input
+            <textarea
               value={replyText}
+              rows={1}
               disabled={!replyWindowOpen || isSending}
               onChange={(event) => onReplyTextChange(event.target.value)}
               placeholder={`Message ${conversation.senderName}...`}
               aria-label={`Reply to ${conversation.senderName}`}
-              className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+              style={{ minHeight: "calc(1.4em + 12px)", maxHeight: "calc(6 * 1.4em + 12px)" }}
+              className="min-h-0 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-1.5 text-sm leading-[1.4] text-[var(--foreground)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-60"
             />
           </AiReplySuggestions>
           <button

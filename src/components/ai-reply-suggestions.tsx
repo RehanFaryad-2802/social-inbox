@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, Sparkles } from "lucide-react";
 import AiConsentDialog from "@/components/ai-consent-dialog";
 import { useAiSuggestionsSettings } from "@/components/ai-suggestions-provider";
@@ -45,7 +45,6 @@ export default function AiReplySuggestions({
   messages,
   value,
   blocked = false,
-  multiline = false,
   className = "relative min-w-0 flex-1",
   onApply,
   children,
@@ -57,7 +56,6 @@ export default function AiReplySuggestions({
   messages: AiConversationMessage[];
   value: string;
   blocked?: boolean;
-  multiline?: boolean;
   className?: string;
   onApply: (text: string) => void;
   children: ReactNode;
@@ -72,6 +70,7 @@ export default function AiReplySuggestions({
     savePreferences,
   } = useAiSuggestionsSettings();
   const errorDetailsId = useId();
+  const composerRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
   const afterConsentRef = useRef(false);
   const draftKey = JSON.stringify([threadId, lastMessageId]);
@@ -96,6 +95,25 @@ export default function AiReplySuggestions({
 
   useEffect(() => {
     valueRef.current = value;
+  }, [value]);
+
+  useLayoutEffect(() => {
+    const resizeTextarea = () => {
+      const textarea = composerRef.current?.querySelector("textarea");
+      if (!textarea) return;
+
+      textarea.style.height = "auto";
+      const maxHeight = Number.parseFloat(window.getComputedStyle(textarea).maxHeight);
+      const height = Number.isFinite(maxHeight)
+        ? Math.min(textarea.scrollHeight, maxHeight)
+        : textarea.scrollHeight;
+      textarea.style.height = `${height}px`;
+      textarea.style.overflowY = textarea.scrollHeight > height ? "auto" : "hidden";
+    };
+
+    resizeTextarea();
+    window.addEventListener("resize", resizeTextarea);
+    return () => window.removeEventListener("resize", resizeTextarea);
   }, [value]);
 
   async function generate(bypassCache: boolean) {
@@ -208,23 +226,26 @@ export default function AiReplySuggestions({
 
   return (
     <div className={className}>
-      {children}
-      <button
-        type="button"
-        onClick={() => void onSuggestClick()}
-        disabled={blocked || settingsLoading || loading || settingsSaving}
-        aria-label="Suggest a reply"
-        title="Suggest a reply"
-        className={`absolute left-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md text-emerald-700 hover:bg-emerald-600/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-500 dark:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 ${
-          multiline ? "top-2" : "top-1/2 -translate-y-1/2"
-        }`}
+      <div
+        ref={composerRef}
+        className="flex min-w-0 items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 focus-within:border-emerald-600 focus-within:outline focus-within:outline-2 focus-within:outline-emerald-600/60"
       >
-        {loading
-          ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          : <Sparkles className="h-4 w-4" aria-hidden="true" />}
-      </button>
+        <button
+          type="button"
+          onClick={() => void onSuggestClick()}
+          disabled={blocked || settingsLoading || loading || settingsSaving}
+          aria-label="Suggest a reply"
+          title="Suggest a reply"
+          className="mt-0 inline-flex h-8 w-8 flex-[0_0_32px] items-center justify-center rounded-md text-emerald-700 hover:bg-emerald-600/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-500 dark:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {loading
+            ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            : <Sparkles className="h-4 w-4" aria-hidden="true" />}
+        </button>
+        {children}
+      </div>
       {activeDraft.applied && value && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[var(--muted)]" role="status">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 pl-[51px] text-xs text-[var(--muted)]" role="status">
           <span>AI draft. Check before sending.</span>
           {activeDraft.previousText && (
             <button
@@ -238,12 +259,12 @@ export default function AiReplySuggestions({
         </div>
       )}
       {activeDraft.needsHuman && value && (
-        <p role="note" className="mt-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-[var(--foreground)]">
+        <p role="note" className="mt-1.5 ml-[51px] rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-[var(--foreground)]">
           This message may need your personal attention.
         </p>
       )}
       {error && (
-        <div role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">
+        <div role="alert" className="mt-1.5 pl-[51px] text-xs text-rose-700 dark:text-rose-300">
           <p>{error.message}</p>
           <button
             type="button"
