@@ -9,9 +9,9 @@ import { saveLocalSettings } from "@/lib/client-settings";
 import NoticeInfo from "@/components/notice-info";
 
 const choices: Array<{ value: ThemeChoice; label: string }> = [
+  { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
 ];
 
 export default function ThemeToggle() {

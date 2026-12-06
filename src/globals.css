@@ -1,6 +1,6 @@
 /* Modern CSS variables for the social-inbox application */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --background: #ffffff;
   --foreground: #0f172a;
   --surface: #ffffff;

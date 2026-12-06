@@ -90,7 +90,7 @@ export const defaultAppSettings: AppSettings = {
   cacheRetentionDays: 7,
   refreshIntervalMinutes: 5,
   itemsPerPage: 20,
-  theme: "light",
+  theme: "system",
   avatarStyle: "initials",
   filterDefaults: defaultFilterDefaults,
 };
@@ -170,9 +170,9 @@ export function appSettingsFromRow(row: Record<string, unknown> | null): AppSett
     itemsPerPage: row.items_per_page === 50 || row.items_per_page === 100
       ? row.items_per_page
       : defaultAppSettings.itemsPerPage,
-    theme: row.theme === "dark" || row.theme === "system"
+    theme: row.theme === "light" || row.theme === "dark" || row.theme === "system"
       ? row.theme
-      : "light",
+      : defaultAppSettings.theme,
     avatarStyle: row.avatar_style === "icon" || row.avatar_style === "colorful"
       ? row.avatar_style
       : "initials",

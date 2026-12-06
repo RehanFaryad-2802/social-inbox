@@ -37,7 +37,7 @@ const selectClass =
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
-  const { setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [cacheStats, setCacheStats] = useState<SettingsResponse["cacheStats"] | null>(null);
   const [error, setError] = useState("");
@@ -72,11 +72,7 @@ export default function SettingsPage() {
     window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
     window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
     window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
-    setTheme(result.settings.theme);
     setError("");
-    if (userId && result.storageAvailable !== false) {
-      storeLocalSettings(userId, result.settings);
-    }
   }
 
   useEffect(() => {
@@ -94,7 +90,6 @@ export default function SettingsPage() {
           window.localStorage.setItem("social-inbox-cache-enabled", String(syncedSettings.cacheEnabled));
           window.localStorage.setItem("social-inbox-avatar-style", syncedSettings.avatarStyle);
           window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
-          setTheme(syncedSettings.theme);
           setError("");
           return;
         }
@@ -120,9 +115,7 @@ export default function SettingsPage() {
         window.localStorage.setItem("social-inbox-cache-enabled", String(result.settings.cacheEnabled));
         window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
         window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
-        setTheme(result.settings.theme);
         setError("");
-        if (userId) storeLocalSettings(userId, result.settings);
       } catch (cause) {
         if (!active) return;
         const localSettings = userId ? readLocalSettings(userId) : null;
@@ -142,7 +135,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, [setTheme, status, userId]);
+  }, [status, userId]);
 
   useEffect(() => {
     if (status !== "authenticated") return;
@@ -196,12 +189,11 @@ export default function SettingsPage() {
       window.localStorage.setItem("social-inbox-cache-enabled", String(detail.settings.cacheEnabled));
       window.localStorage.setItem("social-inbox-avatar-style", detail.settings.avatarStyle);
       window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
-      setTheme(detail.settings.theme);
       setError("");
     };
     window.addEventListener("social-inbox-settings-synced", onSettingsSynced);
     return () => window.removeEventListener("social-inbox-settings-synced", onSettingsSynced);
-  }, [setTheme, userId]);
+  }, [userId]);
 
   async function save(nextSettings: AppSettings, changedSettings: Partial<AppSettings>) {
     setSaving(true);
@@ -449,14 +441,21 @@ export default function SettingsPage() {
                 Theme
                 <select
                   className={selectClass}
-                  value={settings.theme}
-                  onChange={(event) => update({ theme: event.target.value as AppSettings["theme"] })}
+                  value={theme}
+                  onChange={(event) => {
+                    const selectedTheme = event.target.value as AppSettings["theme"];
+                    setTheme(selectedTheme);
+                    update({ theme: selectedTheme });
+                  }}
                   disabled={saving}
                 >
+                  <option value="system">System</option>
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
-                  <option value="system">System</option>
                 </select>
+                <span className="mt-1 block text-xs text-[var(--muted)]">
+                  System follows your device setting.
+                </span>
               </label>
               <label className="text-sm">
                 Default avatar style

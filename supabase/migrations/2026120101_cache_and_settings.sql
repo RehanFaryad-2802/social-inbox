@@ -40,7 +40,7 @@ create table if not exists public.social_inbox_settings (
     check (refresh_interval_minutes in (0, 1, 5, 15)),
   items_per_page smallint not null default 20
     check (items_per_page in (20, 50, 100)),
-  theme text not null default 'light'
+  theme text not null default 'system'
     check (theme in ('light', 'dark', 'system')),
   avatar_style text not null default 'initials'
     check (avatar_style in ('initials', 'icon', 'colorful')),

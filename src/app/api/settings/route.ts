@@ -42,6 +42,7 @@ async function loadSettings(userId: string) {
         settings: defaultAppSettings,
         storageAvailable: false,
         filterDefaultsAvailable: false,
+        themeSaved: false,
       };
     }
     throw new Error(`Could not load settings. (${error.message})`);
@@ -63,6 +64,7 @@ async function loadSettings(userId: string) {
     settings: appSettingsFromRow(data),
     storageAvailable: true,
     filterDefaultsAvailable,
+    themeSaved: data?.theme === "light" || data?.theme === "dark" || data?.theme === "system",
   };
 }
 
@@ -82,6 +84,7 @@ export async function GET() {
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
           filterDefaultsAvailable: false,
+          themeSaved: stored.themeSaved,
           warning: getNoticeById("settings-storage-migration").message,
         },
         { headers: { "Cache-Control": "no-store" } },
@@ -98,6 +101,7 @@ export async function GET() {
           cacheStats: { items: 0, bytes: 0 },
           storageAvailable: false,
           filterDefaultsAvailable: stored.filterDefaultsAvailable,
+          themeSaved: stored.themeSaved,
           warning: getNoticeById("cache-storage-migration").message,
         },
         { headers: { "Cache-Control": "no-store" } },
@@ -114,6 +118,7 @@ export async function GET() {
         cacheStats,
         storageAvailable: true,
         filterDefaultsAvailable: stored.filterDefaultsAvailable,
+        themeSaved: stored.themeSaved,
       },
       { headers: { "Cache-Control": "no-store" } },
     );

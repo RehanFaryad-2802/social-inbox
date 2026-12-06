@@ -6,6 +6,8 @@ import { useSession } from "next-auth/react";
 import { isAppSettings, type AppSettings } from "@/lib/app-settings";
 import {
   hasPendingSettings,
+  readLocalSettings,
+  saveLocalSettings,
   storeLocalSettings,
   syncPendingSettings,
 } from "@/lib/client-settings";
@@ -19,14 +21,22 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+function getSavedTheme(): ThemeChoice | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = window.localStorage.getItem("social-inbox-theme");
+    return saved === "light" || saved === "dark" || saved === "system" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 function getStoredTheme(): ThemeChoice {
-  if (typeof window === "undefined") return "light";
-  const saved = window.localStorage.getItem("social-inbox-theme");
-  return saved === "light" || saved === "dark" || saved === "system" ? saved : "light";
+  return getSavedTheme() ?? "system";
 }
 
 function getServerTheme(): ThemeChoice {
-  return "light";
+  return "system";
 }
 
 function subscribeToTheme(callback: () => void) {
@@ -51,6 +61,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     let active = true;
     const userId = session?.user?.id;
     if (!userId) return;
+    if (getSavedTheme() === null) {
+      try {
+        const localSettings = readLocalSettings(userId);
+        if (localSettings) setTheme(localSettings.theme);
+      } catch {
+        // Continue with the browser/system default if device storage is unavailable.
+      }
+    }
 
     const applySettings = (settings: AppSettings) => {
       setTheme(settings.theme);
@@ -80,14 +98,38 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         const result = await response.json() as {
           settings?: unknown;
           storageAvailable?: boolean;
+          themeSaved?: boolean;
         };
         if (!active || !isAppSettings(result.settings)) return;
         window.localStorage.setItem(
           "social-inbox-settings-storage-available",
           String(result.storageAvailable !== false),
         );
-        storeLocalSettings(userId, result.settings);
-        applySettings(result.settings);
+        let settingsToApply = result.settings;
+        let savedTheme = getSavedTheme();
+        if (savedTheme === null) {
+          try {
+            savedTheme = readLocalSettings(userId)?.theme ?? null;
+          } catch {
+            savedTheme = null;
+          }
+        }
+        if (result.themeSaved === false && savedTheme !== null) {
+          settingsToApply = saveLocalSettings(userId, { theme: savedTheme }, result.settings);
+          if (result.storageAvailable !== false) {
+            try {
+              const syncedSettings = await syncPendingSettings(userId);
+              if (!active) return;
+              if (syncedSettings) settingsToApply = syncedSettings;
+            } catch (cause) {
+              console.error("Could not sync the saved theme preference:", cause);
+            }
+          }
+        } else {
+          storeLocalSettings(userId, result.settings);
+        }
+        if (!active) return;
+        applySettings(settingsToApply);
       } catch {
         return;
       }
@@ -110,7 +152,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const applyTheme = () => {
       const resolved = theme === "system" ? (media.matches ? "dark" : "light") : theme;
       document.documentElement.dataset.theme = resolved;
-      document.documentElement.style.colorScheme = resolved;
+      document.documentElement.style.colorScheme = theme === "system" ? "light dark" : theme;
     };
 
     applyTheme();
