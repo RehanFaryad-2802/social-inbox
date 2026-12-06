@@ -15,6 +15,7 @@ import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
 import SectionPageHeader from "@/components/section-page-header";
 import NoticeInfo from "@/components/notice-info";
+import ErrorDetails from "@/components/error-details";
 import type { ConnectionStatus, PlatformName } from "@/lib/platforms/types";
 
 type ConnectionSummary = {
@@ -326,9 +327,10 @@ export default function SettingsPage() {
         <SectionPageHeader title="Settings" />
         <section className="mx-auto max-w-3xl rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <h1 className="text-xl font-bold">Settings unavailable</h1>
-          <p role="alert" className="mt-2 break-words text-sm text-rose-700">
-            {error || "Could not load settings."}
-          </p>
+          <div role="alert" className="status-banner status-banner-error mt-2 rounded-lg px-3 py-2 text-sm">
+            <p>Could not load settings. Please try again.</p>
+            {error && <ErrorDetails message={error} />}
+          </div>
           <Link href="/" className="mt-4 inline-flex rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold">
             Back to Posts
           </Link>
@@ -346,7 +348,12 @@ export default function SettingsPage() {
         {localOnly && (
           <div role="status" className="mb-3"><NoticeInfo noticeId="settings-device-only" /></div>
         )}
-        {error && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+        {error && (
+          <div role="alert" className="status-banner status-banner-error mb-4 rounded-lg px-3 py-2 text-sm">
+            <p>Could not load settings. Please try again.</p>
+            <ErrorDetails message={error} />
+          </div>
+        )}
 
         <div className="space-y-5">
           {/* Cache Section */}
@@ -478,7 +485,10 @@ export default function SettingsPage() {
                 <NoticeInfo noticeId="connections-managed-in-profile" />
               </div>
               {connectionsError && (
-                <p role="alert" className="mt-2 text-xs text-rose-700">{connectionsError}</p>
+                <div role="alert" className="status-banner status-banner-error mt-2 rounded-lg px-2 py-1 text-xs">
+                  <p>Could not load connections. Please try again.</p>
+                  <ErrorDetails message={connectionsError} />
+                </div>
               )}
               <ul aria-label="Connection status" className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
                 {(["facebook", "instagram", "tiktok"] as const).map((platform) => {
@@ -487,18 +497,18 @@ export default function SettingsPage() {
                     ? "Checking..."
                     : connection?.status === "token_expired"
                       ? "Token expired"
+                      : connection?.status === "no_page"
+                        ? "Needs a Page"
                       : connection?.status === "connected"
                         ? "Connected"
                         : connection?.status === "unavailable"
-                          ? "Status unavailable"
+                          ? "Error"
                           : "Not connected";
                   return (
                     <li key={platform} className="text-xs text-[var(--muted)]">
                       <span className="capitalize">{platform}</span>: {label}
                       {(connection?.error || connection?.statusMessage) && (
-                        <span className="ml-1 text-rose-700">
-                          ({connection.error || connection.statusMessage})
-                        </span>
+                        <ErrorDetails message={connection.error || connection.statusMessage || ""} />
                       )}
                     </li>
                   );

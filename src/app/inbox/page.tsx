@@ -28,7 +28,6 @@ import type {
 } from "@/lib/platforms/types";
 import AuthButtons from "@/components/auth-buttons";
 import Avatar from "@/components/avatar";
-import ConnectAccountsEmptyState from "@/components/connect-accounts-empty-state";
 import ConversationChat, { type DmConversation } from "@/components/conversation-chat";
 import ConversationRow from "@/components/conversation-row";
 import { GmailThreadRow, GmailThreadView } from "@/components/gmail-mail-view";
@@ -36,6 +35,7 @@ import DropdownMenu from "@/components/dropdown-menu";
 import PlatformIcon from "@/components/platform-icon";
 import { getConversationKey } from "@/lib/platforms/conversation-key";
 import NoticeInfo from "@/components/notice-info";
+import ErrorDetails from "@/components/error-details";
 import FilterPanel, {
   type FilterPanelDropdown,
   type FilterPanelSection,
@@ -80,11 +80,6 @@ type StateAction = "read" | "unread" | "star" | "unstar" | "done" | "undone" | "
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
 type InboxFilters = SavedInboxFilters;
-
-function shortReason(reason: string) {
-  const compact = reason.replace(/\s+/g, " ").trim();
-  return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact;
-}
 
 type InboxRow =
   | { kind: "heading"; key: string; label: string; count: number }
@@ -181,6 +176,7 @@ export default function InboxPage() {
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [stateActionError, setStateActionError] = useState("");
+  const [hideNoPageCard, setHideNoPageCard] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<InboxFilters>(defaultInboxFilters);
   const [filtersReady, setFiltersReady] = useState(false);
@@ -1030,7 +1026,12 @@ export default function InboxPage() {
         ? platformComments.length === 0
         : platformConversations.length + platformComments.length === 0);
   const selectedPlatformLabel = formatFilterLabel(platformFilter, "Platform");
-  const emptyStateTitle = noItemsForSelectedType
+  const hasSuccessfulPlatform = data?.platformStatuses
+    ? Object.values(data.platformStatuses).some(({ status: connectionStatus }) => connectionStatus === "connected")
+    : Boolean(data?.connected.length);
+  const emptyStateTitle = !hasSuccessfulPlatform
+    ? "Nothing to show yet. Connect an account to see messages."
+    : noItemsForSelectedType
     ? `No ${typeFilter === "dm" ? "DMs" : typeFilter === "comment" ? "comments" : "messages"} for ${selectedPlatformLabel}.`
     : typeFilter === "dm"
       ? "No conversations here"
@@ -1102,7 +1103,7 @@ export default function InboxPage() {
     () => data?.platformStatuses
       ? (Object.entries(data.platformStatuses) as Array<[PlatformName, { status: ConnectionStatus }]>)
           .filter(([, connection]) =>
-            connection.status === "connected" || connection.status === "token_expired",
+            connection.status === "connected",
           )
           .map(([platform]) => platform)
       : data?.connected ?? [],
@@ -1111,6 +1112,25 @@ export default function InboxPage() {
   const availableInboxPlatforms = platformFilters.filter(
     (platform) => platform === "all" || connectedInboxPlatforms.includes(platform),
   );
+  const needsFacebookPage =
+    data?.platformStatuses?.facebook?.status === "no_page" ||
+    data?.platformStatuses?.instagram?.status === "no_page";
+  const showConnectionChecklist = Boolean(data && allMessages.length === 0);
+  const visibleErrors = (data?.errors ?? []).filter((error, index, errors) => {
+    const key = error.noticeId
+      ? `${error.platform}:notice:${error.noticeId}`
+      : error.code !== undefined
+        ? `${error.platform}:code:${error.code}`
+        : `${error.platform}:message:${error.message}`;
+    return errors.findIndex((candidate) => {
+      const candidateKey = candidate.noticeId
+        ? `${candidate.platform}:notice:${candidate.noticeId}`
+        : candidate.code !== undefined
+          ? `${candidate.platform}:code:${candidate.code}`
+          : `${candidate.platform}:message:${candidate.message}`;
+      return candidateKey === key;
+    }) === index;
+  });
 
   useEffect(() => {
     if (
@@ -1404,32 +1424,86 @@ export default function InboxPage() {
             </button>
           </div>
         </div>
-        {(["facebook", "instagram"] as const).map((platform) =>
-          data?.platformStatuses?.[platform]?.status === "not_connected" ? (
-            <div
-              key={`disconnected-${platform}`}
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[var(--surface)] px-3 py-2 text-xs text-[var(--muted)]"
-            >
-              <NoticeInfo
-                noticeId={platform === "facebook" ? "facebook-not-connected" : "instagram-not-connected"}
-              />
+        {needsFacebookPage && !hideNoPageCard && (
+          <section className="status-banner status-banner-info mb-3 rounded-xl p-4" aria-labelledby="no-facebook-page-title">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="no-facebook-page-title" className="font-semibold">No Facebook Page found</h2>
+                <p className="mt-1 text-sm">
+                  Social Inbox reads messages sent to Facebook Pages and linked Instagram Professional accounts, not personal profiles. To use Facebook and Instagram, you need a Page where you are an admin.
+                </p>
+                <p className="mt-2 text-xs">YouTube, Gmail and TikTok do not need a Page.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHideNoPageCard(true)}
+                className="shrink-0 rounded-md border border-current px-2.5 py-1.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+              >
+                Hide for now
+              </button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a
+                href="https://www.facebook.com/pages/create"
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-md border border-current px-3 py-2 text-xs font-semibold underline underline-offset-2"
+              >
+                How to create a Page
+              </a>
               <Link
                 href="/api/connect/facebook"
-                className="shrink-0 rounded-md border border-[var(--border)] bg-white px-2.5 py-1.5 font-semibold text-[var(--foreground)]"
+                className="rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
-                Connect
+                I created one, reconnect Facebook
               </Link>
             </div>
-          ) : null,
+          </section>
         )}
-        {data?.fallbacks && Object.entries(data.fallbacks).map(([platform, fallback]) => (
-          fallback && (
+        {showConnectionChecklist && (
+          <section className="status-banner status-banner-info mb-3 rounded-xl p-3" aria-labelledby="connect-checklist-title">
+            <h2 id="connect-checklist-title" className="text-sm font-semibold">Connect your accounts</h2>
+            <ul className="mt-2 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-5">
+              {([
+                ["youtube", "YouTube"],
+                ["facebook", "Facebook Page"],
+                ["instagram", "Instagram"],
+                ["tiktok", "TikTok"],
+                ["gmail", "Gmail"],
+              ] as const).map(([platform, label]) => {
+                const connectionStatus = data?.platformStatuses?.[platform]?.status ??
+                  (data?.connected.includes(platform) ? "connected" : "not_connected");
+                const checklistStatus = connectionStatus === "connected"
+                  ? { label: "Connected", className: "connected" }
+                  : connectionStatus === "no_page"
+                    ? { label: "Needs a Page", className: "needs-page" }
+                    : connectionStatus === "not_connected"
+                      ? { label: "Not connected", className: "not-connected" }
+                      : { label: "Error", className: "error" };
+                return (
+                  <li key={platform} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
+                    <span className="font-medium">{label}</span>
+                    <span className={`connection-checklist-status connection-checklist-status--${checklistStatus.className}`}>
+                      {checklistStatus.label}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        {data?.fallbacks && Object.entries(data.fallbacks).map(([platform, fallback]) => {
+          if (
+            !fallback ||
+            visibleErrors.some((error) => error.platform === platform && !error.noticeId)
+          ) return null;
+          return (
             <div
               key={`fallback-${platform}`}
-              role="alert"
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+              role="status"
+              className="status-banner status-banner-warning mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
             >
-              <span className="min-w-0">
+              <div className="min-w-0">
                 <strong className="capitalize">{platform}</strong>:{" "}
                 <NoticeInfo
                   noticeId={fallback.lastSyncedAt ? "saved-inbox-fallback" : "no-saved-inbox-data"}
@@ -1437,8 +1511,9 @@ export default function InboxPage() {
                     ? `Showing saved data from ${new Date(fallback.lastSyncedAt).toLocaleString()}.`
                     : undefined}
                 />{" "}
-                Live refresh failed: {shortReason(fallback.reason)}
-              </span>
+                Live refresh failed.
+                <ErrorDetails message={fallback.reason} />
+              </div>
               <button
                 type="button"
                 onClick={() => void loadInbox(true)}
@@ -1448,10 +1523,13 @@ export default function InboxPage() {
                 {loading ? "Refreshing..." : "Refresh now"}
               </button>
             </div>
-          )
-        ))}
-        {data?.errors.map((error, index) => {
+          );
+        })}
+        {visibleErrors.map((error, index) => {
           const key = `${error.platform}-${error.kind || "error"}-${index}`;
+          const isWarningNotice = error.kind === "notice" && !error.reconnect;
+          const fallback = data?.fallbacks?.[error.platform];
+          const savedDataNote = fallback ? " Saved inbox data is shown." : "";
           if (error.noticeId) {
             return (
               <div key={key} role="status" className="mb-2">
@@ -1463,24 +1541,22 @@ export default function InboxPage() {
             <div
               key={key}
               role="alert"
-              className={`mb-3 flex items-start gap-2 rounded-lg border ${
-                error.reconnect
-                  ? "border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"
-                  : `border-amber-200 bg-amber-50 text-amber-800 ${
-                      error.kind === "notice" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"
-                    }`
+              className={`status-banner mb-3 flex items-start gap-2 rounded-lg ${
+                isWarningNotice ? "status-banner-warning px-3 py-2 text-sm" : "status-banner-error px-3 py-2 text-sm"
               }`}
             >
-              {(error.kind !== "notice" || error.reconnect) && (
+              {!isWarningNotice && (
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               )}
-              <span>
-                <strong className={error.kind === "notice" && !error.reconnect ? "" : "capitalize"}>
-                  {error.kind === "notice" && !error.reconnect ? "Notice" : error.platform}:
-                </strong>{" "}
+              <div className="min-w-0">
+                <strong className="capitalize">{error.platform}:</strong>{" "}
                 {error.reconnect
-                  ? `${error.message}${error.message.endsWith(".") ? "" : "."}`
-                  : error.message}
+                  ? error.code === 190
+                    ? `Your connection expired. Reconnect to continue.${savedDataNote}`
+                    : `Social Inbox could not load ${error.platform}. Check access or reconnect and try again.${savedDataNote}`
+                  : error.kind === "notice"
+                    ? `Some ${error.platform} data could not be loaded.${savedDataNote}`
+                    : `Social Inbox could not load ${error.platform}. Please try again.${savedDataNote}`}
                 {error.reconnect && (
                   <Link
                     href={
@@ -1490,25 +1566,31 @@ export default function InboxPage() {
                           ? "/api/connect/google?platform=gmail"
                           : "/api/connect/facebook"
                     }
-                    className="ml-2 inline-flex rounded-md border border-rose-300 px-2 py-1 font-semibold underline underline-offset-2"
+                    className="ml-2 inline-flex rounded-md border border-current px-2 py-1 font-semibold underline underline-offset-2"
                   >
                     Reconnect {error.platform === "gmail" ? "Gmail" : error.platform}
                   </Link>
                 )}
-              </span>
+                <ErrorDetails message={fallback
+                  ? `${error.message}\n\nSaved data fallback: ${fallback.reason}`
+                  : error.message}
+                />
+              </div>
             </div>
           );
         })}
         {(data?.stateError || stateActionError) && (
-          <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            {stateActionError || data?.stateError}
+          <div role="alert" className="status-banner status-banner-error mb-3 rounded-lg px-3 py-2 text-sm">
+            <p>Could not update inbox status. Please try again.</p>
+            <ErrorDetails message={stateActionError || data?.stateError || ""} />
           </div>
         )}
 
         {cacheError && (
-          <p role="status" className="mx-4 mb-2 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:mx-0">
-            Device cache unavailable: {cacheError}
-          </p>
+          <div role="status" className="status-banner status-banner-warning mx-4 mb-2 break-words rounded-lg px-3 py-2 text-xs sm:mx-0">
+            <p>Device cache unavailable.</p>
+            <ErrorDetails message={cacheError} />
+          </div>
         )}
 
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[240px_minmax(0,1fr)]">
@@ -1529,8 +1611,16 @@ export default function InboxPage() {
             {platformFilter === "tiktok" && (
               <div className="mb-3"><NoticeInfo noticeId="tiktok-comments-unavailable" /></div>
             )}
-            {!loading && platformFilter === "all" && data?.connected.length === 0 && allMessages.length === 0 ? (
-              <ConnectAccountsEmptyState destination="inbox" />
+            {!loading && platformFilter === "all" && connectedInboxPlatforms.length === 0 && allMessages.length === 0 ? (
+              <div className="app-card flex flex-col items-center justify-center gap-3 px-5 py-10 text-center">
+                <p className="text-sm font-semibold">Nothing to show yet. Connect an account to see messages.</p>
+                <Link
+                  href="/profile#profile-connections"
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  Connect accounts
+                </Link>
+              </div>
             ) : typeFilter === "dm" ? (
               <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
                 <section
@@ -1579,7 +1669,9 @@ export default function InboxPage() {
                         <p className="mt-1 text-sm text-slate-500">
                           {noItemsForSelectedType
                             ? "Try another message type or platform filter."
-                            : "Try another filter or connect a messaging account."}
+                            : hasSuccessfulPlatform
+                              ? "Try another filter or connect a messaging account."
+                              : ""}
                         </p>
                         <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                           Manage connections
@@ -2023,14 +2115,24 @@ export default function InboxPage() {
                             <button type="submit" disabled={!newSavedReply.trim()} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 disabled:opacity-40">Save reply</button>
                           </form>
                           {(savedReplyError || data?.stateError) && (
-                            <p role="alert" className="text-xs text-rose-700">{savedReplyError || data?.stateError}</p>
+                            <div role="alert" className="status-banner status-banner-error rounded-lg px-2 py-1 text-xs">
+                              <p>{savedReplyError ? "Could not save this reply." : "Could not update inbox status."}</p>
+                              <ErrorDetails message={savedReplyError || data?.stateError || ""} />
+                            </div>
                           )}
                         </div>
                       )}
                               {replyStatus[`${message.platform}-${message.id}`] && (
-                                <p className={`mt-2 text-xs ${["Reply sent.", "Text copied.", "Comment liked."].includes(replyStatus[`${message.platform}-${message.id}`]) ? "text-emerald-700" : "text-rose-700"}`}>
-                          {replyStatus[`${message.platform}-${message.id}`]}
-                        </p>
+                                ["Reply sent.", "Text copied.", "Comment liked."].includes(replyStatus[`${message.platform}-${message.id}`]) ? (
+                                  <p role="status" className="mt-2 text-xs text-emerald-700">
+                                    {replyStatus[`${message.platform}-${message.id}`]}
+                                  </p>
+                                ) : (
+                                  <div role="alert" className="status-banner status-banner-error mt-2 rounded-lg px-2 py-1 text-xs">
+                                    <p>Could not send the reply. Please try again.</p>
+                                    <ErrorDetails message={replyStatus[`${message.platform}-${message.id}`]} />
+                                  </div>
+                                )
                       )}
                     </div>
                   </div>
@@ -2047,7 +2149,9 @@ export default function InboxPage() {
                   <p className="mt-1 text-sm text-slate-500">
                     {noItemsForSelectedType
                       ? "Try another message type or platform filter."
-                      : "Try another filter or connect an account with posts."}
+                      : hasSuccessfulPlatform
+                        ? "Try another filter or connect an account with posts."
+                        : ""}
                   </p>
                   <Link href="/profile#profile-connections" className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline">
                     Manage connections

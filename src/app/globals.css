@@ -213,6 +213,111 @@ body:has(.inbox-screen) {
   }
 }
 
+.status-banner {
+  border: 1px solid var(--status-border);
+  background: color-mix(in srgb, var(--status-color) 14%, var(--surface));
+  color: var(--status-foreground);
+}
+
+.status-banner-info {
+  --status-color: #2563eb;
+  --status-border: #2563eb;
+  --status-foreground: #1e3a8a;
+}
+
+.status-banner-warning {
+  --status-color: #d97706;
+  --status-border: #b45309;
+  --status-foreground: #713f12;
+}
+
+.status-banner-error {
+  --status-color: #dc2626;
+  --status-border: #b91c1c;
+  --status-foreground: #7f1d1d;
+}
+
+:root[data-theme="dark"] .status-banner-info {
+  --status-color: #3b82f6;
+  --status-border: #60a5fa;
+  --status-foreground: #dbeafe;
+}
+
+:root[data-theme="dark"] .status-banner-warning {
+  --status-color: #f59e0b;
+  --status-border: #fbbf24;
+  --status-foreground: #fef3c7;
+}
+
+:root[data-theme="dark"] .status-banner-error {
+  --status-color: #ef4444;
+  --status-border: #f87171;
+  --status-foreground: #fecaca;
+}
+
+.status-error-details {
+  margin-top: 0.25rem;
+  color: inherit;
+}
+
+.status-error-details summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.status-error-details summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.status-error-details pre {
+  max-height: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+.connection-checklist-status {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.connection-checklist-status--connected {
+  color: #166534;
+}
+
+.connection-checklist-status--needs-page {
+  color: #1d4ed8;
+}
+
+.connection-checklist-status--not-connected {
+  color: #475569;
+}
+
+.connection-checklist-status--error {
+  color: #b91c1c;
+}
+
+:root[data-theme="dark"] .connection-checklist-status--connected {
+  color: #86efac;
+}
+
+:root[data-theme="dark"] .connection-checklist-status--needs-page {
+  color: #93c5fd;
+}
+
+:root[data-theme="dark"] .connection-checklist-status--not-connected {
+  color: #cbd5e1;
+}
+
+:root[data-theme="dark"] .connection-checklist-status--error {
+  color: #fca5a5;
+}
+
 .landing-page {
   position: relative;
   min-height: calc(100vh - 52px);

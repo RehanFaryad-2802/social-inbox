@@ -1,5 +1,5 @@
 export type PlatformName = "youtube" | "facebook" | "instagram" | "tiktok" | "gmail";
-export type ConnectionStatus = "connected" | "token_expired" | "not_connected" | "unavailable";
+export type ConnectionStatus = "connected" | "token_expired" | "not_connected" | "no_page" | "unavailable";
 export type MessageType = "comment" | "dm";
 
 export type InboxReply = {

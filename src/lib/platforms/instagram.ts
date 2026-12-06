@@ -10,6 +10,15 @@ import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
 
+export class InstagramPageRequiredError extends Error {
+  constructor() {
+    super(
+      "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
+    );
+    this.name = "InstagramPageRequiredError";
+  }
+}
+
 async function graphGet(
   path: string,
   accessToken: string,
@@ -71,6 +80,20 @@ async function graphGet(
   return data;
 }
 
+export async function hasInstagramProfessionalAccount(context: AccountContext): Promise<boolean> {
+  const pages = await graphGet(
+    "me/accounts?fields=id,instagram_business_account{id}",
+    context.accessToken,
+  );
+  if (!Array.isArray(pages.data)) {
+    throw new MetaGraphApiError("Instagram returned an invalid Pages response.", 502, null);
+  }
+  return pages.data.some(
+    (page: { instagram_business_account?: { id?: string } }) =>
+      Boolean(page.instagram_business_account?.id),
+  );
+}
+
 async function graphPost(path: string, accessToken: string, body: Record<string, unknown>) {
   const response = await fetch(`https://graph.facebook.com/${graphVersion}/${path}`, {
     method: "POST",
@@ -92,6 +115,9 @@ export const instagram: PlatformAdapter = {
       "me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
       context.accessToken,
     );
+    if (!Array.isArray(pages.data)) {
+      throw new MetaGraphApiError("Instagram returned an invalid Pages response.", 502, null);
+    }
     const messages: InboxMessage[] = [];
     let hasInstagramAccount = false;
 
@@ -148,9 +174,7 @@ export const instagram: PlatformAdapter = {
     }
 
     if (!hasInstagramAccount) {
-      throw new Error(
-        "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
-      );
+      throw new InstagramPageRequiredError();
     }
 
     return messages;
@@ -225,9 +249,7 @@ export const instagram: PlatformAdapter = {
     }
 
     if (!hasInstagramAccount) {
-      throw new Error(
-        "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
-      );
+      throw new InstagramPageRequiredError();
     }
 
     return {
@@ -244,6 +266,9 @@ export const instagram: PlatformAdapter = {
       "me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
       context.accessToken,
     );
+    if (!Array.isArray(pages.data)) {
+      throw new MetaGraphApiError("Instagram returned an invalid Pages response.", 502, null);
+    }
     const messages: InboxMessage[] = [];
     let hasInstagramAccount = false;
 
@@ -313,9 +338,7 @@ export const instagram: PlatformAdapter = {
       });
     }
     if (!hasInstagramAccount) {
-      throw new Error(
-        "No Instagram professional account is linked to an accessible Facebook Page. Link the account to a Page and grant instagram_basic.",
-      );
+      throw new InstagramPageRequiredError();
     }
 
     return messages;

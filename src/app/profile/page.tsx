@@ -21,6 +21,7 @@ import Avatar from "@/components/avatar";
 import AuthButtons from "@/components/auth-buttons";
 import PlatformIcon from "@/components/platform-icon";
 import NoticeInfo from "@/components/notice-info";
+import ErrorDetails from "@/components/error-details";
 import SectionPageHeader from "@/components/section-page-header";
 import { clearClientCache } from "@/lib/client-cache";
 import { findNoticeByMessage } from "@/lib/notices";
@@ -30,7 +31,7 @@ type Connection = {
   platform: PlatformName;
   connected: boolean;
   accountName: string;
-  status?: "connected" | "token_expired" | "not_connected" | "unavailable";
+  status?: "connected" | "token_expired" | "not_connected" | "no_page" | "unavailable";
   statusMessage?: string;
   error?: string;
 };
@@ -56,9 +57,10 @@ function ConnectionCallbackError() {
   const message = searchParams.get("connectionError");
   if (!message) return null;
   return (
-    <p role="alert" className="break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
-      {message}
-    </p>
+    <div role="alert" className="status-banner status-banner-error rounded-lg px-3 py-2 text-sm">
+      <p>Could not connect the account. Please try again.</p>
+      <ErrorDetails message={message} />
+    </div>
   );
 }
 
@@ -253,9 +255,10 @@ export default function ProfilePage() {
         </section>
 
         {error && (
-          <p role="alert" className="break-words rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
-            {error}
-          </p>
+          <div role="alert" className="status-banner status-banner-error rounded-lg px-3 py-2 text-sm">
+            <p>Could not load your profile. Please try again.</p>
+            <ErrorDetails message={error} />
+          </div>
         )}
         <Suspense fallback={null}>
           <ConnectionCallbackError />
@@ -306,17 +309,22 @@ export default function ProfilePage() {
                     <div className="min-w-0">
                       <p className="font-semibold capitalize">{platform}</p>
                       <p className="truncate text-sm text-[var(--muted)]">
-                        {connection?.error ||
-                          connection?.statusMessage ||
-                          (connection?.status === "token_expired"
-                            ? "Token expired"
-                            : connected
-                              ? connection?.accountName
-                              : "Not connected")}
+                        {connection?.status === "no_page"
+                          ? "Needs a Facebook Page"
+                          : connection?.status === "token_expired"
+                            ? "Connection expired"
+                            : connection?.status === "unavailable"
+                              ? "Could not check this connection"
+                              : connected
+                                ? connection?.accountName
+                                : "Not connected"}
                       </p>
+                      {(connection?.error || connection?.statusMessage) && (
+                        <ErrorDetails message={connection.error || connection.statusMessage || ""} />
+                      )}
                     </div>
                   </div>
-                  {connected && connection?.status !== "token_expired" ? (
+                  {connected && connection?.status === "connected" ? (
                     <button
                       type="button"
                       disabled={busy === platform}
@@ -334,7 +342,11 @@ export default function ProfilePage() {
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:text-sm"
                     >
                       {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                      {connection?.status === "token_expired" ? "Reconnect" : "Connect"}
+                      {connection?.status === "no_page"
+                        ? "Reconnect Facebook"
+                        : connection?.status === "token_expired"
+                          ? "Reconnect"
+                          : "Connect"}
                     </button>
                   )}
                 </div>
@@ -361,7 +373,10 @@ export default function ProfilePage() {
                       <NoticeInfo noticeId={cacheWarningNotice.id} />
                     </div>
                   ) : (
-                    <p className="mt-1 text-xs text-amber-700">{cache.warning}</p>
+                    <div className="status-banner status-banner-warning mt-1 rounded-lg px-2 py-1 text-xs">
+                      <p>Cache information could not be loaded.</p>
+                      <ErrorDetails message={cache.warning} />
+                    </div>
                   )
                 )}
               </div>

@@ -1,10 +1,13 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
-import { deleteConnectedAccount } from "@/lib/connected-accounts";
+import { deleteConnectedAccount, markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { ConnectionStatus } from "@/lib/platforms/types";
+import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
+import { hasFacebookPage } from "@/lib/platforms/facebook";
+import { hasInstagramProfessionalAccount } from "@/lib/platforms/instagram";
 
 const connectionPlatforms = ["youtube", "facebook", "instagram", "tiktok", "gmail"] as const;
 type ConnectionPlatform = (typeof connectionPlatforms)[number];
@@ -41,18 +44,56 @@ export async function GET() {
             account.expiresAt !== undefined &&
             account.expiresAt <= Math.floor(Date.now() / 1000))
         );
-        const connectionStatus: ConnectionStatus = !account?.accessToken
+        let connectionStatus: ConnectionStatus = !account?.accessToken
           ? "not_connected"
           : tokenExpired
             ? "token_expired"
             : "connected";
+        let statusMessage = typeof account?.metadata.tokenErrorMessage === "string"
+          ? account.metadata.tokenErrorMessage
+          : undefined;
+        let connectionError: string | undefined;
+
+        if (account?.accessToken && connectionStatus === "connected" &&
+          (platform === "facebook" || platform === "instagram")) {
+          try {
+            const pageAvailable = platform === "facebook"
+              ? await hasFacebookPage(account)
+              : await hasInstagramProfessionalAccount(account);
+            if (!pageAvailable) connectionStatus = "no_page";
+          } catch (error) {
+            if (
+              error instanceof MetaGraphApiError &&
+              error.code === 190
+            ) {
+              connectionStatus = "token_expired";
+              statusMessage = error.message;
+              try {
+                await markConnectedAccountExpired({
+                  userId,
+                  platform,
+                  providerAccountId: account.providerAccountId,
+                  message: error.message,
+                });
+              } catch (persistError) {
+                console.error(`Could not persist expired ${platform} token status:`, persistError);
+              }
+            } else {
+              connectionStatus = "unavailable";
+              connectionError = error instanceof Error
+                ? error.message
+                : "Could not check this connection.";
+            }
+          }
+        }
+
         return {
           platform,
-          connected: connectionStatus === "connected" || connectionStatus === "token_expired",
+          connected: Boolean(account?.accessToken) &&
+            ["connected", "token_expired", "no_page"].includes(connectionStatus),
           status: connectionStatus,
-          statusMessage: typeof account?.metadata.tokenErrorMessage === "string"
-            ? account.metadata.tokenErrorMessage
-            : undefined,
+          statusMessage,
+          error: connectionError,
           accountName:
             typeof account?.metadata.accountName === "string"
               ? account.metadata.accountName
@@ -78,7 +119,18 @@ export async function GET() {
     }),
   );
 
-  return NextResponse.json({ connections: results }, { headers: { "Cache-Control": "no-store" } });
+  const facebookNeedsPage = results.some(
+    (connection) => connection.platform === "facebook" && connection.status === "no_page",
+  );
+  const connections = facebookNeedsPage
+    ? results.map((connection) =>
+        connection.platform === "instagram" && connection.status === "not_connected"
+          ? { ...connection, status: "no_page" as const }
+          : connection,
+      )
+    : results;
+
+  return NextResponse.json({ connections }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function DELETE(request: Request) {

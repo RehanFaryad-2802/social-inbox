@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { Archive, ArrowLeft, Send, Star } from "lucide-react";
 import Avatar from "@/components/avatar";
+import ErrorDetails from "@/components/error-details";
 import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
@@ -263,19 +264,20 @@ export default function ConversationChat({
       </div>
 
       {stateError && (
-        <p role="alert" className="border-t border-slate-100 px-3 pt-2 text-xs text-rose-700">
-          {stateError}
-        </p>
+        <div role="alert" className="status-banner status-banner-error mx-3 mt-2 rounded-lg px-2 py-1 text-xs">
+          <p>Could not update inbox status. Please try again.</p>
+          <ErrorDetails message={stateError} />
+        </div>
       )}
       {replyStatus && (
-        <p
-          role={replyStatus === "Reply sent." ? "status" : "alert"}
-          className={`border-t border-slate-100 px-3 pt-2 text-xs ${
-            replyStatus === "Reply sent." ? "text-emerald-700" : "text-rose-700"
-          }`}
-        >
-          {replyStatus}
-        </p>
+        ["Reply sent.", "Text copied.", "Comment liked."].includes(replyStatus) ? (
+          <p role="status" className="px-3 pt-2 text-xs text-emerald-700">{replyStatus}</p>
+        ) : (
+          <div role="alert" className="status-banner status-banner-error mx-3 mt-2 rounded-lg px-2 py-1 text-xs">
+            <p>Could not send the reply. Please try again.</p>
+            <ErrorDetails message={replyStatus} />
+          </div>
+        )
       )}
       <form
         className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white p-3"

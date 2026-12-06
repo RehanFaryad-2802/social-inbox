@@ -10,6 +10,15 @@ import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
 
 const graphVersion = process.env.META_GRAPH_VERSION || "v23.0";
 
+export class FacebookNoPageError extends Error {
+  constructor() {
+    super(
+      "Facebook login succeeded, but no Pages are available to this account. Confirm it has Page access and pages_show_list was granted.",
+    );
+    this.name = "FacebookNoPageError";
+  }
+}
+
 async function graphGet(
   path: string,
   accessToken: string,
@@ -71,6 +80,14 @@ async function graphGet(
   return data;
 }
 
+export async function hasFacebookPage(context: AccountContext): Promise<boolean> {
+  const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
+  if (!Array.isArray(pages.data)) {
+    throw new MetaGraphApiError("Facebook returned an invalid Pages response.", 502, null);
+  }
+  return pages.data.length > 0;
+}
+
 async function graphPost(path: string, accessToken: string, body: Record<string, unknown>) {
   const response = await fetch(`https://graph.facebook.com/${graphVersion}/${path}`, {
     method: "POST",
@@ -89,11 +106,10 @@ export const facebook: PlatformAdapter = {
 
   async fetchMessages(context: AccountContext): Promise<InboxMessage[]> {
     const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
-    if (!pages.data?.length) {
-      throw new Error(
-        "Facebook login succeeded, but no Pages are available to this account. Confirm it has Page access and pages_show_list was granted.",
-      );
+    if (!Array.isArray(pages.data)) {
+      throw new MetaGraphApiError("Facebook returned an invalid Pages response.", 502, null);
     }
+    if (pages.data.length === 0) throw new FacebookNoPageError();
 
     const messages: InboxMessage[] = [];
 
@@ -214,11 +230,10 @@ export const facebook: PlatformAdapter = {
 
   async fetchDirectMessages(context: AccountContext): Promise<InboxMessage[]> {
     const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
-    if (!pages.data?.length) {
-      throw new Error(
-        "Facebook login succeeded, but no Pages are available to this account. Confirm it has Page access and pages_show_list was granted.",
-      );
+    if (!Array.isArray(pages.data)) {
+      throw new MetaGraphApiError("Facebook returned an invalid Pages response.", 502, null);
     }
+    if (pages.data.length === 0) throw new FacebookNoPageError();
 
     const messages: InboxMessage[] = [];
     for (const page of pages.data ?? []) {

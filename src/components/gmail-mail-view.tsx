@@ -12,6 +12,7 @@ import {
   Star,
 } from "lucide-react";
 import Avatar from "@/components/avatar";
+import ErrorDetails from "@/components/error-details";
 import PlatformIcon from "@/components/platform-icon";
 import type { DmConversation } from "@/components/conversation-chat";
 
@@ -283,16 +284,21 @@ export function GmailThreadView({
 
       {(stateError || replyStatus) && (
         <div className="shrink-0 space-y-1 border-t border-slate-200 bg-white px-4 pt-2">
-          {stateError && <p role="alert" className="text-xs text-rose-700">{stateError}</p>}
+          {stateError && (
+            <div role="alert" className="status-banner status-banner-error rounded-lg px-2 py-1 text-xs">
+              <p>Could not update inbox status. Please try again.</p>
+              <ErrorDetails message={stateError} />
+            </div>
+          )}
           {replyStatus && (
-            <p
-              role={replyStatus === "Reply sent." ? "status" : "alert"}
-              className={`text-xs ${
-                replyStatus === "Reply sent." ? "text-emerald-700" : "text-rose-700"
-              }`}
-            >
-              {replyStatus}
-            </p>
+            ["Reply sent.", "Text copied.", "Comment liked."].includes(replyStatus) ? (
+              <p role="status" className="text-xs text-emerald-700">{replyStatus}</p>
+            ) : (
+              <div role="alert" className="status-banner status-banner-error rounded-lg px-2 py-1 text-xs">
+                <p>Could not send the reply. Please try again.</p>
+                <ErrorDetails message={replyStatus} />
+              </div>
+            )
           )}
         </div>
       )}

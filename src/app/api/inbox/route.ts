@@ -7,6 +7,11 @@ import { markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
 import { MetaGraphApiError } from "@/lib/platforms/meta-api-error";
+import { FacebookNoPageError, hasFacebookPage } from "@/lib/platforms/facebook";
+import {
+  hasInstagramProfessionalAccount,
+  InstagramPageRequiredError,
+} from "@/lib/platforms/instagram";
 import type {
   AccountContext,
   ConnectionStatus,
@@ -120,7 +125,27 @@ async function loadPlatformStatuses(userId: string): Promise<Record<PlatformName
   const entries = await Promise.all(jobs.map(async ({ platform, accountPlatform }) => {
     try {
       const accounts = await getAccounts(userId, accountPlatform);
-      return [platform, getAccountStatus(accounts[0], platform)] as const;
+      const account = accounts[0];
+      const status = getAccountStatus(account, platform);
+      if (!account || status.status !== "connected" ||
+        (platform !== "facebook" && platform !== "instagram")) {
+        return [platform, status] as const;
+      }
+
+      try {
+        const pageAvailable = platform === "facebook"
+          ? await hasFacebookPage(account)
+          : await hasInstagramProfessionalAccount(account);
+        return [platform, pageAvailable ? status : { status: "no_page" }] as const;
+      } catch (error) {
+        if (await markExpiredToken(platform, account, error)) {
+          return [platform, { status: "token_expired", message: simpleError(error) }] as const;
+        }
+        return [platform, {
+          status: "unavailable",
+          message: simpleError(error),
+        } satisfies PlatformStatus] as const;
+      }
     } catch (error) {
       return [platform, {
         status: "unavailable",
@@ -128,7 +153,11 @@ async function loadPlatformStatuses(userId: string): Promise<Record<PlatformName
       } satisfies PlatformStatus] as const;
     }
   }));
-  return Object.fromEntries(entries) as Record<PlatformName, PlatformStatus>;
+  const statuses = Object.fromEntries(entries) as Record<PlatformName, PlatformStatus>;
+  if (statuses.facebook.status === "no_page") {
+    statuses.instagram = { status: "no_page" };
+  }
+  return statuses;
 }
 
 async function markExpiredToken(
@@ -167,6 +196,13 @@ async function markExpiredToken(
     console.error(`Could not persist expired ${platform} token status:`, persistenceError);
   }
   return true;
+}
+
+function isNoPageError(platform: PlatformName, error: unknown) {
+  return (
+    (platform === "facebook" && error instanceof FacebookNoPageError) ||
+    (platform === "instagram" && error instanceof InstagramPageRequiredError)
+  );
 }
 
 async function applyMessageStates(userId: string, messages: InboxMessage[]) {
@@ -461,11 +497,14 @@ export async function GET(request: Request) {
           !gmailNeedsInitialSync;
       if (hasEnoughSync) {
         const cachedErrors = (Object.entries(platformStatuses) as [PlatformName, PlatformStatus][])
-          .filter(([, state]) => state.status === "token_expired")
+          .filter(([, state]) => state.status === "token_expired" || state.status === "unavailable")
           .map(([platform, state]) => ({
             platform,
-            message: state.message || "The access token has expired.",
-            reconnect: true,
+            message: state.message || (state.status === "token_expired"
+              ? "The access token has expired."
+              : "This platform could not be loaded."),
+            reconnect: state.status === "token_expired" ||
+              platform === "facebook" || platform === "instagram",
           }));
         const allCachedMessages = (dmsOnly
           ? dmRows.map((row) => row.item.data)
@@ -578,6 +617,11 @@ export async function GET(request: Request) {
                 status: "token_expired",
                 message: simpleError(error),
               };
+            } else {
+              platformStatuses[platform] = {
+                status: "unavailable",
+                message: simpleError(error),
+              };
             }
             errors.push({
               platform,
@@ -596,7 +640,12 @@ export async function GET(request: Request) {
               () => adapter.fetchMessages(account),
             )));
           } catch (error) {
+            if (isNoPageError(platform, error)) {
+              platformStatuses[platform] = { status: "no_page" };
+              continue;
+            }
             const expired = await markExpiredToken(platform, account, error);
+            if (!expired) platformStatuses[platform] = { status: "unavailable", message: simpleError(error) };
             addSavedFallback(platform, "comments", simpleError(error));
             if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(error) };
             errors.push({
@@ -621,47 +670,83 @@ export async function GET(request: Request) {
         if (contentResult.status === "fulfilled") {
           messages.push(...contentResult.value);
         } else {
-          const expired = await markExpiredToken(platform, account, contentResult.reason);
-          addSavedFallback(platform, "comments", simpleError(contentResult.reason));
-          if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(contentResult.reason) };
-          errors.push({
-            platform,
-            message: simpleError(contentResult.reason),
-            ...(contentResult.reason instanceof MetaGraphApiError
-              ? {
-                  status: contentResult.reason.status,
-                  ...(contentResult.reason.code === null ? {} : { code: contentResult.reason.code }),
-                }
-              : {}),
-            reconnect: platform === "facebook" || platform === "instagram",
-          });
+          if (isNoPageError(platform, contentResult.reason)) {
+            platformStatuses[platform] = { status: "no_page" };
+          } else {
+            const expired = await markExpiredToken(platform, account, contentResult.reason);
+            if (expired) {
+              platformStatuses[platform] = { status: "token_expired", message: simpleError(contentResult.reason) };
+            } else {
+              platformStatuses[platform] = { status: "unavailable", message: simpleError(contentResult.reason) };
+            }
+            addSavedFallback(platform, "comments", simpleError(contentResult.reason));
+            errors.push({
+              platform,
+              message: simpleError(contentResult.reason),
+              ...(contentResult.reason instanceof MetaGraphApiError
+                ? {
+                    status: contentResult.reason.status,
+                    ...(contentResult.reason.code === null ? {} : { code: contentResult.reason.code }),
+                  }
+                : {}),
+              reconnect: platform === "facebook" || platform === "instagram",
+            });
+          }
         }
         if (directMessageResult.status === "fulfilled") {
           messages.push(...directMessageResult.value);
         } else {
-          const expired = await markExpiredToken(platform, account, directMessageResult.reason);
-          addSavedFallback(platform, "dms", simpleError(directMessageResult.reason));
-          if (expired) platformStatuses[platform] = { status: "token_expired", message: simpleError(directMessageResult.reason) };
-          errors.push({
-            platform,
-            message: simpleError(directMessageResult.reason),
-            ...(directMessageResult.reason instanceof MetaGraphApiError
-              ? {
-                  status: directMessageResult.reason.status,
-                  ...(directMessageResult.reason.code === null ? {} : { code: directMessageResult.reason.code }),
-                }
-              : {}),
-            kind: "notice",
-            reconnect: platform === "facebook" || platform === "instagram",
-          });
+          if (isNoPageError(platform, directMessageResult.reason)) {
+            platformStatuses[platform] = { status: "no_page" };
+          } else {
+            const expired = await markExpiredToken(platform, account, directMessageResult.reason);
+            if (expired) {
+              platformStatuses[platform] = { status: "token_expired", message: simpleError(directMessageResult.reason) };
+            } else {
+              platformStatuses[platform] = { status: "unavailable", message: simpleError(directMessageResult.reason) };
+            }
+            addSavedFallback(platform, "dms", simpleError(directMessageResult.reason));
+            errors.push({
+              platform,
+              message: simpleError(directMessageResult.reason),
+              ...(directMessageResult.reason instanceof MetaGraphApiError
+                ? {
+                    status: directMessageResult.reason.status,
+                    ...(directMessageResult.reason.code === null ? {} : { code: directMessageResult.reason.code }),
+                  }
+                : {}),
+              reconnect: platform === "facebook" || platform === "instagram",
+            });
+          }
         }
       }
     }),
   );
 
+  if (platformStatuses.facebook.status === "no_page") {
+    platformStatuses.instagram = { status: "no_page" };
+  }
+
+  for (const [platform, state] of Object.entries(platformStatuses) as [PlatformName, PlatformStatus][]) {
+    if (
+      (state.status === "token_expired" || state.status === "unavailable") &&
+      !errors.some((error) => error.platform === platform && !error.noticeId)
+    ) {
+      errors.push({
+        platform,
+        message: state.message || (state.status === "token_expired"
+          ? "The connection has expired."
+          : "The platform could not be loaded."),
+        reconnect: state.status === "token_expired" ||
+          platform === "facebook" || platform === "instagram",
+      });
+    }
+  }
+
   for (const platform of commentsOnly ? [] : ["facebook", "instagram"] as const) {
     if (
       connected.includes(platform) &&
+      platformStatuses[platform].status !== "no_page" &&
       !messages.some((message) => message.platform === platform && message.type === "dm") &&
       !errors.some((error) => error.platform === platform && error.kind === "notice")
     ) {
