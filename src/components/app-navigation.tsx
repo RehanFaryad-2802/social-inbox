@@ -12,9 +12,11 @@ import {
   Inbox,
   Link2,
   LogOut,
+  Menu,
   Settings,
   Shield,
   UserRound,
+  X,
 } from "lucide-react";
 import Avatar from "@/components/avatar";
 import NotificationBell from "@/components/notification-bell";
@@ -38,6 +40,7 @@ export default function AppNavigation() {
   const { data: session, status } = useSession();
   const { unreadCount: inboxUnreadCount } = useUnreadCount();
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
+  const [landingMenuOpen, setLandingMenuOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const previousPath = useRef(pathname);
@@ -100,7 +103,30 @@ export default function AppNavigation() {
       <header className="app-header landing-header">
         <div className="landing-header-inner">
           <Link href="/" className="landing-header-brand">Social Inbox</Link>
-          <Link href="/privacy" className="landing-header-privacy">Privacy</Link>
+          <button
+            type="button"
+            className="landing-header-menu"
+            aria-label={landingMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={landingMenuOpen}
+            aria-controls="landing-header-nav"
+            onClick={() => setLandingMenuOpen((open) => !open)}
+          >
+            {landingMenuOpen
+              ? <X className="h-5 w-5" aria-hidden="true" />
+              : <Menu className="h-5 w-5" aria-hidden="true" />}
+          </button>
+          <nav
+            id="landing-header-nav"
+            aria-label="Landing page"
+            className={`landing-header-nav${landingMenuOpen ? " is-open" : ""}`}
+          >
+            <a href="#features" onClick={() => setLandingMenuOpen(false)}>Features</a>
+            <a href="#platforms" onClick={() => setLandingMenuOpen(false)}>Platforms</a>
+            <a href="#how-it-works" onClick={() => setLandingMenuOpen(false)}>How it works</a>
+            <a href="#faq" onClick={() => setLandingMenuOpen(false)}>FAQ</a>
+            <Link href="/privacy" onClick={() => setLandingMenuOpen(false)}>Privacy</Link>
+            <a className="landing-header-signin" href="#sign-in" onClick={() => setLandingMenuOpen(false)}>Sign in</a>
+          </nav>
         </div>
       </header>
     );
