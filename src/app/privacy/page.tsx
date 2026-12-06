@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { geminiAiConsentText } from "@/lib/ai-consent";
 
 export const metadata: Metadata = {
   title: "Privacy Policy | Social Inbox",
@@ -56,6 +57,17 @@ export default function PrivacyPage() {
                 rehanfaryad2802@gmail.com
               </a>
               .
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-semibold">AI reply suggestions and data processors</h2>
+            <p className="mt-2">
+              AI reply suggestions are optional and off by default. {geminiAiConsentText}
+              {" "}If the service is configured to use Anthropic, the selected conversation text is sent to Anthropic&apos;s API instead.
+              Google&apos;s Gemini API is the default AI data processor; Anthropic&apos;s API is an alternative processor.
+              The app redacts email addresses, phone numbers, links, and token-like values before sending text. It does not send account tokens or account identifiers.
+              Social Inbox does not log conversation text and keeps generated suggestions in its private server cache for up to 10 minutes.
             </p>
           </section>
 

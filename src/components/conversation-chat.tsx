@@ -6,6 +6,7 @@ import Avatar from "@/components/avatar";
 import ErrorDetails from "@/components/error-details";
 import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
+import AiReplySuggestions from "@/components/ai-reply-suggestions";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 
 export type DmConversation = {
@@ -318,7 +319,7 @@ export default function ConversationChat({
             ))}
           </select>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             value={replyText}
             disabled={!replyWindowOpen || isSending}
@@ -326,6 +327,19 @@ export default function ConversationChat({
             placeholder={`Message ${conversation.senderName}...`}
             aria-label={`Reply to ${conversation.senderName}`}
             className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+          />
+          <AiReplySuggestions
+            platform={conversation.platform}
+            kind="dm"
+            threadId={conversation.key}
+            lastMessageId={chatMessages[chatMessages.length - 1]?.id ?? conversation.latestMessage.id}
+            messages={chatMessages.map((message) => ({
+              role: message.senderName === "You" ? "me" : "them",
+              text: message.text,
+              time: message.time,
+            }))}
+            blocked={!replyWindowOpen}
+            onApply={onReplyTextChange}
           />
           <button
             type="submit"

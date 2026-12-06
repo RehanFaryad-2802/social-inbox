@@ -16,6 +16,8 @@ import { useTheme } from "@/components/theme-provider";
 import SectionPageHeader from "@/components/section-page-header";
 import NoticeInfo from "@/components/notice-info";
 import ErrorDetails from "@/components/error-details";
+import AiConsentDialog from "@/components/ai-consent-dialog";
+import { useAiSuggestionsSettings } from "@/components/ai-suggestions-provider";
 import type { ConnectionStatus, PlatformName } from "@/lib/platforms/types";
 
 type ConnectionSummary = {
@@ -38,6 +40,7 @@ const selectClass =
 export default function SettingsPage() {
   const { data: session, status } = useSession();
   const { theme, setTheme } = useTheme();
+  const aiPreferences = useAiSuggestionsSettings();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [cacheStats, setCacheStats] = useState<SettingsResponse["cacheStats"] | null>(null);
   const [error, setError] = useState("");
@@ -48,6 +51,10 @@ export default function SettingsPage() {
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [connectionsError, setConnectionsError] = useState("");
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
+  const [aiConsentOpen, setAiConsentOpen] = useState(false);
+  const [aiConsentError, setAiConsentError] = useState("");
+  const [aiPreferenceMessage, setAiPreferenceMessage] = useState("");
+  const [aiPreferenceDetails, setAiPreferenceDetails] = useState("");
   const userId = session?.user?.id;
 
   async function loadSettings() {
@@ -276,6 +283,41 @@ export default function SettingsPage() {
     }
   }
 
+  async function saveAiPreferences(
+    enabled: boolean,
+    consentAccepted: boolean,
+  ): Promise<"saved" | "local" | "error"> {
+    setAiConsentError("");
+    setAiPreferenceMessage("");
+    setAiPreferenceDetails("");
+    try {
+      const result = await aiPreferences.savePreferences(enabled, consentAccepted);
+      setSettings(result.settings);
+      setStorageAvailable(result.storageAvailable);
+      setLocalOnly(!result.storageAvailable);
+      if (!result.storageAvailable) {
+        setAiPreferenceMessage(
+          "This preference is saved on this device only. AI suggestions need account settings storage.",
+        );
+        setAiPreferenceDetails("Apply the Supabase AI reply suggestions migration to enable AI suggestions.");
+      }
+      return result.storageAvailable ? "saved" : "local";
+    } catch (cause) {
+      const details = cause instanceof Error ? cause.message : "The settings update failed.";
+      setAiPreferenceMessage("Could not save the AI reply suggestions setting. Please try again.");
+      setAiPreferenceDetails(details);
+      setAiConsentError("Could not save your consent. Please try again.");
+      return "error";
+    }
+  }
+
+  async function allowAiConsent() {
+    const outcome = await saveAiPreferences(true, true);
+    if (outcome !== "error") {
+      setAiConsentOpen(false);
+    }
+  }
+
   async function clearCache() {
     if (!userId) return;
     setClearing(true);
@@ -477,6 +519,43 @@ export default function SettingsPage() {
             </div>
           </section>
 
+          <section className="app-card p-4 sm:p-6">
+            <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">
+              AI reply suggestions
+            </h2>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>Enable AI reply suggestions</span>
+              <input
+                type="checkbox"
+                checked={aiPreferences.enabled}
+                onChange={(event) => {
+                  if (event.target.checked && !aiPreferences.consentAccepted) {
+                    setAiConsentError("");
+                    setAiConsentOpen(true);
+                    return;
+                  }
+                  void saveAiPreferences(event.target.checked, aiPreferences.consentAccepted);
+                }}
+                disabled={aiPreferences.loading || aiPreferences.saving}
+              />
+            </label>
+            <p className="mt-2 text-xs text-[var(--muted)]">
+              AI is optional. Conversation text is sent to the configured AI provider only after you allow it.
+              Nothing is sent automatically. <Link href="/privacy" className="font-semibold underline underline-offset-2">Privacy details</Link>.
+            </p>
+            {aiPreferenceMessage && (
+              <div role="status" className="mt-2 text-xs text-[var(--muted)]">
+                <p>{aiPreferenceMessage}</p>
+                {aiPreferenceDetails && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer font-semibold">Details</summary>
+                    <p className="mt-1 break-words">{aiPreferenceDetails}</p>
+                  </details>
+                )}
+              </div>
+            )}
+          </section>
+
           <section className="app-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div className="min-w-0">
               <h2 className="text-lg font-semibold">Connected platforms</h2>
@@ -520,6 +599,17 @@ export default function SettingsPage() {
           </section>
         </div>
       </div>
+      <AiConsentDialog
+        open={aiConsentOpen}
+        providerName={aiPreferences.providerName}
+        saving={aiPreferences.saving}
+        error={aiConsentError}
+        onAllow={() => void allowAiConsent()}
+        onCancel={() => {
+          setAiConsentOpen(false);
+          setAiConsentError("");
+        }}
+      />
     </main>
   );
 }

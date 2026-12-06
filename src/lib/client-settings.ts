@@ -41,7 +41,14 @@ export function readLocalSettings(userId: string) {
     console.error("Could not parse settings saved on this device:", error);
     return null;
   }
-  return isAppSettings(parsed) ? parsed : null;
+  if (!isRecord(parsed)) return null;
+  const normalized = {
+    ...defaultAppSettings,
+    ...parsed,
+    aiSuggestionsEnabled: parsed.aiSuggestionsEnabled === true,
+    aiConsentAccepted: parsed.aiConsentAccepted === true,
+  };
+  return isAppSettings(normalized) ? normalized : null;
 }
 
 export function saveLocalSettings(

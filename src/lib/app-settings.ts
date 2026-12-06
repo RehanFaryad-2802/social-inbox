@@ -82,6 +82,8 @@ export type AppSettings = {
   itemsPerPage: ItemsPerPage;
   theme: AppTheme;
   avatarStyle: AvatarStyle;
+  aiSuggestionsEnabled: boolean;
+  aiConsentAccepted: boolean;
   filterDefaults: FilterDefaults;
 };
 
@@ -92,6 +94,8 @@ export const defaultAppSettings: AppSettings = {
   itemsPerPage: 20,
   theme: "system",
   avatarStyle: "initials",
+  aiSuggestionsEnabled: false,
+  aiConsentAccepted: false,
   filterDefaults: defaultFilterDefaults,
 };
 
@@ -176,6 +180,8 @@ export function appSettingsFromRow(row: Record<string, unknown> | null): AppSett
     avatarStyle: row.avatar_style === "icon" || row.avatar_style === "colorful"
       ? row.avatar_style
       : "initials",
+    aiSuggestionsEnabled: row.ai_suggestions_enabled === true,
+    aiConsentAccepted: row.ai_consent_accepted === true,
     filterDefaults: isFilterDefaults(row.filter_defaults)
       ? row.filter_defaults
       : defaultFilterDefaults,
@@ -195,6 +201,8 @@ export function isAppSettings(value: unknown): value is AppSettings {
     (settings.theme === "light" || settings.theme === "dark" || settings.theme === "system") &&
     (settings.avatarStyle === "initials" || settings.avatarStyle === "icon" ||
       settings.avatarStyle === "colorful") &&
+    typeof settings.aiSuggestionsEnabled === "boolean" &&
+    typeof settings.aiConsentAccepted === "boolean" &&
     isFilterDefaults(settings.filterDefaults)
   );
 }
@@ -212,6 +220,8 @@ export function mergeAppSettings(
     "itemsPerPage",
     "theme",
     "avatarStyle",
+    "aiSuggestionsEnabled",
+    "aiConsentAccepted",
     "filterDefaults",
   ]);
   if (entries.length === 0 || entries.some(([key]) => !allowed.has(key))) return null;

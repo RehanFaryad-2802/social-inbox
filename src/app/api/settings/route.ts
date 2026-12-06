@@ -25,6 +25,8 @@ function toDatabaseRow(
     items_per_page: settings.itemsPerPage,
     theme: settings.theme,
     avatar_style: settings.avatarStyle,
+    ai_suggestions_enabled: settings.aiSuggestionsEnabled,
+    ai_consent_accepted: settings.aiConsentAccepted,
     ...(filterDefaultsAvailable ? { filter_defaults: settings.filterDefaults } : {}),
     updated_at: new Date().toISOString(),
   };

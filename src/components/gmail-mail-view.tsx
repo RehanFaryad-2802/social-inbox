@@ -14,6 +14,7 @@ import {
 import Avatar from "@/components/avatar";
 import ErrorDetails from "@/components/error-details";
 import PlatformIcon from "@/components/platform-icon";
+import AiReplySuggestions from "@/components/ai-reply-suggestions";
 import type { DmConversation } from "@/components/conversation-chat";
 
 function rowDate(value: string) {
@@ -151,6 +152,17 @@ export function GmailThreadView({
   const latest = conversation.latestMessage;
   const replies = latest.replies ?? [];
   const latestReplyId = replies[replies.length - 1]?.id;
+  const aiMessages = replies.length > 0
+    ? replies.map((message) => ({
+        role: message.isMe ? "me" as const : "them" as const,
+        text: message.text,
+        time: message.time,
+      }))
+    : [{
+        role: latest.senderName === "You" ? "me" as const : "them" as const,
+        text: latest.text,
+        time: latest.time,
+      }];
   const subject = latest.subject || "(No subject)";
   const replySubject = /^re:/i.test(subject) ? subject : `Re: ${subject}`;
   const recipient =
@@ -338,6 +350,16 @@ export function GmailThreadView({
                 aria-label="Reply subject"
               />
             </label>
+            <div className="flex flex-wrap gap-2">
+              <AiReplySuggestions
+                platform="gmail"
+                kind="mail"
+                threadId={conversation.key}
+                lastMessageId={latestReplyId || latest.id}
+                messages={aiMessages}
+                onApply={onReplyTextChange}
+              />
+            </div>
             <textarea
               autoFocus
               value={replyText}

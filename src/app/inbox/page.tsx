@@ -37,6 +37,7 @@ import PlatformIcon from "@/components/platform-icon";
 import { getConversationKey } from "@/lib/platforms/conversation-key";
 import NoticeInfo from "@/components/notice-info";
 import ErrorDetails from "@/components/error-details";
+import AiReplySuggestions from "@/components/ai-reply-suggestions";
 import FilterPanel, {
   type FilterPanelDropdown,
   type FilterPanelSection,
@@ -2087,6 +2088,29 @@ export default function InboxPage() {
                               void sendReply(message);
                             }}
                           >
+                            <AiReplySuggestions
+                              platform={message.platform}
+                              kind={message.type === "comment" ? "comment" : "dm"}
+                              threadId={message.postId || `${message.platform}:${message.id}`}
+                              lastMessageId={message.replies?.[message.replies.length - 1]?.id || message.id}
+                              messages={[
+                                {
+                                  role: message.senderName === "You" ? "me" : "them",
+                                  text: message.text,
+                                  time: message.time,
+                                },
+                                ...(message.replies ?? []).map((reply) => ({
+                                  role: reply.isMe ? "me" as const : "them" as const,
+                                  text: reply.text,
+                                  time: reply.time,
+                                })),
+                              ]}
+                              onApply={(text) => {
+                                const key = `${message.platform}-${message.id}`;
+                                setReplyText((current) => ({ ...current, [key]: text }));
+                                setReplyStatus((current) => ({ ...current, [key]: "" }));
+                              }}
+                            />
                             <input
                               autoFocus
                               value={replyText[`${message.platform}-${message.id}`] ?? ""}

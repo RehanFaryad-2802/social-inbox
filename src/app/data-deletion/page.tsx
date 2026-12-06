@@ -55,6 +55,10 @@ export default function DataDeletionPage() {
               or until cleared). A browser cache expires after 24 hours. Use
               Settings to clear either cache or turn caching off. Disconnecting
               a platform also removes that platform&apos;s server cache.
+              AI reply suggestions are cached for up to 10 minutes; the cache
+              contains generated drafts, not the original conversation text.
+              A deletion request also covers AI drafts, account settings, and
+              request-limit records.
             </p>
           </section>
 

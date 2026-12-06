@@ -50,6 +50,20 @@ https://social-inbox-ashen.vercel.app/api/connect/tiktok/callback
 
 TikTok requires HTTPS redirect URIs, so local development needs an HTTPS tunnel; set `NEXTAUTH_URL` to that tunnel and register the matching callback URI. Apply the `2026120501_tiktok_platform.sql` migration before connecting TikTok. TikTok video posts are supported; comments and direct messages are not.
 
+## Optional AI reply suggestions
+
+AI reply suggestions are off by default and are drafts only; they are never sent automatically. Apply `supabase/migrations/2026120602_ai_reply_suggestions.sql` before enabling them. Configure these server-only environment variables:
+
+```text
+AI_PROVIDER=gemini
+AI_API_KEY=
+AI_MODEL=gemini-3.1-flash-lite
+```
+
+`AI_PROVIDER` supports `gemini` and `anthropic`. Gemini is the default provider and uses the Gemini API key in a request header. Set `AI_MODEL` to the model you want to use; if omitted, Gemini defaults to `gemini-3.1-flash-lite` and Anthropic defaults to `claude-haiku-4-5-20251001`. For Anthropic, set `AI_API_KEY` to an Anthropic API key. Do not expose these values to client-side code.
+
+Before the first use, the account owner must enable AI reply suggestions and accept the consent notice. The selected conversation text is sanitized and sent to the configured provider only when the owner requests a draft. On Gemini's free tier, Google may use the submitted content to improve its products; do not use suggestions on private or sensitive conversations. The service limits each user to 10 requests per hour and caches generated suggestions for 10 minutes.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

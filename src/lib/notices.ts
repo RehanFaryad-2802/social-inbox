@@ -1,4 +1,5 @@
 import type { PlatformName } from "@/lib/platforms/types";
+import { geminiAiConsentText } from "@/lib/ai-consent";
 
 export type NoticeCategory = "Limits" | "Connection" | "Storage" | "Data";
 export type NoticePlatform = PlatformName | "General";
@@ -123,6 +124,13 @@ export const notices = [
     category: "Data",
     title: "No saved inbox data",
     message: "No saved data is available.",
+  },
+  {
+    id: "ai-reply-suggestions",
+    platform: "General",
+    category: "Data",
+    title: "AI reply suggestions",
+    message: `${geminiAiConsentText} Google is the default data processor; Anthropic's API is used only if configured instead. AI is optional.`,
   },
 ] as const satisfies readonly NoticeDefinition[];
 
