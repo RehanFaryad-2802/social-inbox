@@ -388,7 +388,7 @@ body {
 
 .landing-header {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   height: 68px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--background) 90%, transparent);

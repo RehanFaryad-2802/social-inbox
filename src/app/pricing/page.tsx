@@ -3,75 +3,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowRight, Check, Minus, Sparkles, Star, Users } from "lucide-react";
+import { ArrowRight, Check, Minus, Sparkles, Users } from "lucide-react";
+import PlanCard from "@/components/plan-card";
+import { planComparisonRows, plans } from "@/lib/plans";
 import SectionPageHeader from "@/components/section-page-header";
-
-type PlanFeature = {
-  label: string;
-  comingSoon?: boolean;
-};
-
-const plans: {
-  id: "free" | "pro" | "team";
-  name: string;
-  monthlyPrice: number;
-  yearlyPrice: number;
-  description: string;
-  features: PlanFeature[];
-}[] = [
-  {
-    id: "free",
-    name: "Free",
-    monthlyPrice: 0,
-    yearlyPrice: 0,
-    description: "A simple way to bring your replies together.",
-    features: [
-      { label: "1 account per platform" },
-      { label: "Unified inbox (DMs, comments, mail)" },
-      { label: "Posts page" },
-      { label: "Filters, read, star and done" },
-      { label: "Saved replies" },
-      { label: "AI reply drafts: limited tries" },
-    ],
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    monthlyPrice: 9,
-    yearlyPrice: 90,
-    description: "For creators and businesses managing more replies.",
-    features: [
-      { label: "Everything in Free" },
-      { label: "Up to 4 accounts per platform", comingSoon: true },
-      { label: "AI reply drafts: 10 per hour" },
-      { label: "Custom AI reply style" },
-      { label: "Priority levels", comingSoon: true },
-    ],
-  },
-  {
-    id: "team",
-    name: "Team",
-    monthlyPrice: 29,
-    yearlyPrice: 290,
-    description: "More room for teams to work together.",
-    features: [
-      { label: "Everything in Pro" },
-      { label: "5 or more accounts per platform, fair use", comingSoon: true },
-      { label: "Higher AI draft limit" },
-      { label: "Shared inbox and assignments", comingSoon: true },
-      { label: "Reports and analytics", comingSoon: true },
-    ],
-  },
-];
-
-const comparisonRows: { feature: string; values: (string | boolean)[] }[] = [
-  { feature: "Accounts per platform", values: ["1", "Up to 4", "5 or more"] },
-  { feature: "AI reply drafts", values: ["Limited", "10 per hour", "Higher limit"] },
-  { feature: "Custom AI style", values: [false, true, true] },
-  { feature: "Priority levels", values: [false, true, true] },
-  { feature: "Shared inbox", values: [false, false, true] },
-  { feature: "Analytics", values: [false, false, true] },
-];
 
 const frequentlyAskedQuestions = [
   {
@@ -91,19 +26,6 @@ const frequentlyAskedQuestions = [
     answer: "Yes, once real billing exists.",
   },
 ];
-
-function ComingSoonPill() {
-  return (
-    <span
-      title="On our roadmap. Not available yet."
-      aria-label="Coming soon. On our roadmap. Not available yet."
-      tabIndex={0}
-      className="ml-1.5 inline-flex shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 align-middle text-[10px] font-semibold text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-    >
-      Coming soon
-    </span>
-  );
-}
 
 function DemoPaymentDialog({
   open,
@@ -255,48 +177,13 @@ export default function PricingPage() {
           <div className="grid items-stretch gap-4 lg:grid-cols-3">
             {plans.map((plan) => {
               const isPopular = plan.id === "pro";
-              const price = yearly ? plan.yearlyPrice : plan.monthlyPrice;
               return (
-                <article
+                <PlanCard
                   key={plan.id}
-                  id={plan.id}
-                  className={`app-card relative flex min-w-0 flex-col p-5 sm:p-6 ${
-                    isPopular ? "border-2 border-emerald-600 shadow-lg shadow-emerald-900/10" : ""
-                  }`}
-                >
-                  {isPopular && (
-                    <span className="absolute -top-3 left-5 inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white">
-                      <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      Most popular
-                    </span>
-                  )}
-                  <div className={isPopular ? "pt-2" : ""}>
-                    <h2 className="text-xl font-bold">{plan.name}</h2>
-                    <p className="mt-1 min-h-10 text-sm text-[var(--muted)]">{plan.description}</p>
-                    <div className="mt-5 flex items-baseline gap-1">
-                      <span className="text-4xl font-bold tracking-tight">${price}</span>
-                      <span className="text-sm text-[var(--muted)]">
-                        /{plan.id === "free" ? "forever" : yearly ? "year" : "month"}
-                      </span>
-                    </div>
-                    <p className="mt-1 h-5 text-xs text-[var(--muted)]">
-                      {yearly && plan.id !== "free" ? "Billed yearly (example price)" : " "}
-                    </p>
-                  </div>
-
-                  <ul className="mt-5 flex-1 space-y-3 border-t border-[var(--border)] pt-5">
-                    {plan.features.map((feature) => (
-                      <li key={feature.label} className="flex items-start gap-2.5 text-sm leading-5">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                        <span className="min-w-0">
-                          {feature.label}
-                          {feature.comingSoon && <ComingSoonPill />}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {plan.id === "free" ? (
+                  plan={plan}
+                  yearly={yearly}
+                  highlighted={isPopular}
+                  action={plan.id === "free" ? (
                     <button
                       type="button"
                       disabled
@@ -317,7 +204,7 @@ export default function PricingPage() {
                       Choose {plan.name}
                     </button>
                   )}
-                </article>
+                />
               );
             })}
           </div>
@@ -346,7 +233,7 @@ export default function PricingPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {comparisonRows.map((row) => (
+                {planComparisonRows.map((row) => (
                   <tr key={row.feature}>
                     <th scope="row" className="px-4 py-3 font-medium">{row.feature}</th>
                     {row.values.map((value, index) => (

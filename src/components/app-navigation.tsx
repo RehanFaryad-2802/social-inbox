@@ -127,6 +127,7 @@ export default function AppNavigation() {
           >
             <a href="#features" onClick={() => setLandingMenuOpen(false)}>Features</a>
             <a href="#platforms" onClick={() => setLandingMenuOpen(false)}>Platforms</a>
+            <a href="#plans" onClick={() => setLandingMenuOpen(false)}>Plans</a>
             <a href="#how-it-works" onClick={() => setLandingMenuOpen(false)}>How it works</a>
             <a href="#faq" onClick={() => setLandingMenuOpen(false)}>FAQ</a>
             <Link href="/privacy" onClick={() => setLandingMenuOpen(false)}>Privacy</Link>

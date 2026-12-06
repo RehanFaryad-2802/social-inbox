@@ -23,14 +23,19 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Trash2,
+  Users,
   Video,
 } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import AuthButtons from "@/components/auth-buttons";
+import PlanCard from "@/components/plan-card";
+import ComingSoonPill from "@/components/plan-coming-soon-pill";
+import { plans } from "@/lib/plans";
 
 const ACCESS_REQUEST_EMAIL = "owner@example.com";
 type PlatformBrand = "youtube" | "facebook" | "instagram" | "tiktok" | "gmail";
@@ -370,6 +375,60 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
                 <span className="landing-coming-pill" key={name}>{name}</span>
               ))}
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="landing-content-section" id="plans" aria-labelledby="landing-plans-title">
+        <div className="landing-container">
+          <div className="landing-block-heading">
+            <p className="landing-eyebrow"><span /> PLANS</p>
+            <h2 id="landing-plans-title">Free to start. Pro when you grow.</h2>
+            <p>Use one account per platform for free. Upgrade for more accounts and AI help.</p>
+          </div>
+          <p className="status-banner status-banner-warning mx-auto mb-5 max-w-3xl rounded-xl px-4 py-3 text-center text-sm">
+            Demo plans. No real payment is taken yet.
+          </p>
+          <div className="grid items-stretch gap-4 lg:grid-cols-3">
+            {plans.map((plan) => (
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                compact
+                highlighted={plan.id === "pro"}
+              />
+            ))}
+          </div>
+          <div className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <h3 className="text-sm font-bold">Pro highlights</h3>
+            <ul className="mt-3 grid gap-3 sm:grid-cols-3">
+              <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
+                <Users className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                <span>More accounts per platform <ComingSoonPill /></span>
+              </li>
+              <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                <span>AI reply drafts in your style</span>
+              </li>
+              <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
+                <Star className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                <span>Priority for important contacts <ComingSoonPill /></span>
+              </li>
+            </ul>
+          </div>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <a
+              href="#sign-in"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 motion-reduce:transition-none"
+            >
+              Start free
+            </a>
+            <Link
+              href="/pricing"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-sm font-bold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 motion-reduce:transition-none"
+            >
+              Compare all plans
+            </Link>
           </div>
         </div>
       </section>
