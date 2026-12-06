@@ -110,11 +110,6 @@ body {
   overflow-x: hidden;
 }
 
-html:has(.inbox-screen),
-body:has(.inbox-screen) {
-  overflow: hidden;
-}
-
 :root .bg-slate-50 {
   background-color: var(--background);
 }
@@ -130,6 +125,11 @@ body:has(.inbox-screen) {
   min-height: 0;
   padding-bottom: 0;
   overflow: hidden;
+}
+
+.app-page-content:has(> main.profile-page),
+.app-page-content:has(> main.settings-page) {
+  padding-bottom: 0;
 }
 
 .app-page-content:has(.landing-page) {

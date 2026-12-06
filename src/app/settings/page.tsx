@@ -304,7 +304,7 @@ export default function SettingsPage() {
   if (status === "loading" || (status === "authenticated" && !settings)) {
     if (status === "loading" || !error) {
       return (
-        <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+        <main className="settings-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
           <SectionPageHeader title="Settings" />
           <div className="grid min-h-[60vh] place-items-center text-sm text-[var(--muted)]"><Moon className="mr-2 h-4 w-4 animate-spin" />Loading settings...</div>
         </main>
@@ -314,7 +314,7 @@ export default function SettingsPage() {
 
   if (!session) {
     return (
-      <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      <main className="settings-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
         <SectionPageHeader title="Settings" />
         <div className="grid min-h-[60vh] place-items-center px-4">Sign in to manage settings.</div>
       </main>
@@ -323,7 +323,7 @@ export default function SettingsPage() {
 
   if (!settings) {
     return (
-      <main className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
+      <main className="settings-page min-h-[100dvh] bg-[var(--background)] px-4 pt-8 pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
         <SectionPageHeader title="Settings" />
         <section className="mx-auto max-w-3xl rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <h1 className="text-xl font-bold">Settings unavailable</h1>
@@ -342,7 +342,7 @@ export default function SettingsPage() {
   const update = (patch: Partial<AppSettings>) => void save({ ...settings, ...patch }, patch);
 
   return (
-    <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+    <main className="settings-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
       <SectionPageHeader title="Settings" />
       <div className="mx-auto max-w-2xl px-3 sm:px-5">
         {localOnly && (

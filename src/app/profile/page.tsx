@@ -180,7 +180,7 @@ export default function ProfilePage() {
 
   if (status === "loading") {
     return (
-      <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      <main className="profile-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
         <SectionPageHeader title="Profile" />
         <div className="grid min-h-[60vh] place-items-center text-sm text-[var(--muted)]">Loading profile...</div>
       </main>
@@ -189,7 +189,7 @@ export default function ProfilePage() {
 
   if (!session) {
     return (
-      <main className="min-h-screen bg-[var(--background)] px-4 pb-10 text-[var(--foreground)]">
+      <main className="profile-page min-h-[100dvh] bg-[var(--background)] px-4 pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
         <SectionPageHeader title="Profile" />
         <section className="app-card mx-auto mt-8 w-full max-w-md p-6">
           <h2 className="text-xl font-bold">Sign in to Social Inbox</h2>
@@ -211,7 +211,7 @@ export default function ProfilePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+    <main className="profile-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
       <SectionPageHeader title="Profile" />
       <div className="mx-auto max-w-5xl space-y-5 px-3 pb-8 sm:px-5">
         <section className="app-card flex min-w-0 items-start gap-4 p-4 sm:p-5">
@@ -294,10 +294,19 @@ export default function ProfilePage() {
               Manage <ArrowUpRight className="h-4 w-4" />
             </Link>
           </div>
-          <div className="app-card divide-y divide-[var(--border)] px-4">
+          <div className="app-card divide-y divide-[var(--border)] px-4" aria-busy={loadingConnections}>
             {loadingConnections && connections.length === 0 ? (
-              <div className="flex items-center gap-2 py-5 text-sm text-[var(--muted)]">
-                <LoaderCircle className="h-4 w-4 animate-spin" /> Loading connections...
+              <div role="status" aria-label="Loading connections" className="min-h-[360px]">
+                {platforms.map((platform) => (
+                  <div key={platform} className="flex min-h-[72px] items-center gap-3 border-b border-[var(--border)] py-4 last:border-b-0">
+                    <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-[var(--surface-muted)]" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="h-4 w-24 animate-pulse rounded bg-[var(--surface-muted)]" />
+                      <div className="h-3 w-36 max-w-full animate-pulse rounded bg-[var(--surface-muted)]" />
+                    </div>
+                    <div className="h-9 w-24 shrink-0 animate-pulse rounded-lg bg-[var(--surface-muted)]" />
+                  </div>
+                ))}
               </div>
             ) : platforms.map((platform) => {
               const connection = connections.find((item) => item.platform === platform);

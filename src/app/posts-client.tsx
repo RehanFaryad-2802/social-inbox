@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import { usePathname } from "next/navigation";
 import { AlertCircle, ExternalLink, Filter, Heart, MessageCircle, RefreshCw } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -17,6 +18,7 @@ import { defaultFilterDefaults, type SavedPostFilters } from "@/lib/app-settings
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InboxMessage, PlatformName, SocialPost } from "@/lib/platforms/types";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 
 type PostsResponse = {
   posts: SocialPost[];
@@ -93,6 +95,7 @@ export default function PostsClient({
   authError: string | null;
 }) {
   const { data: session, status } = useSession();
+  const pathname = usePathname();
   const userId = session?.user?.id;
   const filterDefaults = useFilterDefaults(userId, "posts");
   const defaultPostFiltersForDisplay = normalizePostFilters(filterDefaults.defaultFilters);
@@ -130,8 +133,38 @@ export default function PostsClient({
   const [pageCursorByPost, setPageCursorByPost] = useState<Record<string, string>>({});
   const [commentCursorByPost, setCommentCursorByPost] = useState<Record<string, string | null>>({});
   const loadedCommentPosts = useRef(new Set<string>());
-  const postListRef = useRef<HTMLElement>(null);
+  const postRowsRef = useRef<HTMLDivElement>(null);
+  const previousPathname = useRef(pathname);
   const [gridColumns, setGridColumns] = useState(1);
+  const [postScrollMargin, setPostScrollMargin] = useState(0);
+  useScrollLock(filterDrawerOpen);
+
+  const updatePostScrollMargin = useCallback(() => {
+    const element = postRowsRef.current;
+    if (!element) return;
+    setPostScrollMargin(element.getBoundingClientRect().top + window.scrollY);
+  }, []);
+
+  const setPostRowsElement = useCallback((element: HTMLDivElement | null) => {
+    postRowsRef.current = element;
+    if (element) requestAnimationFrame(updatePostScrollMargin);
+  }, [updatePostScrollMargin]);
+
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    setFilterDrawerOpen(false);
+    setSelectedPostKey(null);
+  }, [pathname]);
+
+  useEffect(() => {
+    const desktopViewport = window.matchMedia("(min-width: 768px)");
+    const closeDrawerOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setFilterDrawerOpen(false);
+    };
+    desktopViewport.addEventListener("change", closeDrawerOnDesktop);
+    return () => desktopViewport.removeEventListener("change", closeDrawerOnDesktop);
+  }, []);
 
   useEffect(() => {
     try {
@@ -518,11 +551,39 @@ export default function PostsClient({
     }
     return rows;
   }, [filteredPosts, gridColumns]);
+  useEffect(() => {
+    const element = postRowsRef.current;
+    if (!element) return;
+    const updateAfterResize = () => requestAnimationFrame(updatePostScrollMargin);
+    const observer = new ResizeObserver(updateAfterResize);
+    observer.observe(document.documentElement);
+    window.addEventListener("resize", updateAfterResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateAfterResize);
+    };
+  }, [postRows.length, updatePostScrollMargin]);
+
   const postVirtualizer = useVirtualizer({
     count: postRows.length,
-    getScrollElement: () => postListRef.current,
+    getScrollElement: () => typeof document === "undefined" ? null : document.documentElement,
     estimateSize: () => 460,
     overscan: 3,
+    scrollMargin: postScrollMargin,
+    observeElementOffset: (_instance, callback) => {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const onScroll = () => {
+        callback(window.scrollY, true);
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => callback(window.scrollY, false), 150);
+      };
+      window.addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+      return () => {
+        window.removeEventListener("scroll", onScroll);
+        if (timeout) clearTimeout(timeout);
+      };
+    },
   });
   const selectedComments = useMemo(
     () => selectedPost
@@ -612,8 +673,7 @@ export default function PostsClient({
 
   return (
     <main
-      ref={postListRef}
-      className="h-[calc(100dvh-108px-env(safe-area-inset-bottom))] overflow-x-clip overflow-y-auto overscroll-contain bg-[var(--background)] pb-16 text-[var(--foreground)] sm:pb-0"
+      className="min-h-[calc(100dvh-52px)] overflow-x-clip bg-[var(--background)] text-[var(--foreground)]"
     >
       <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         {status === "loading" ? (
@@ -785,7 +845,7 @@ export default function PostsClient({
                 No posts match these filters in the loaded pages.
               </section>
             ) : (
-              <div className="min-h-[360px] overflow-visible">
+              <div ref={setPostRowsElement} className="min-h-[360px] overflow-visible">
                 <div style={{ height: postVirtualizer.getTotalSize(), width: "100%", position: "relative" }}>
                 {postVirtualizer.getVirtualItems().map((virtualRow) => (
                   <div
@@ -798,7 +858,7 @@ export default function PostsClient({
                       top: 0,
                       left: 0,
                       width: "100%",
-                      transform: `translateY(${virtualRow.start}px)`,
+                      transform: `translateY(${virtualRow.start - postScrollMargin}px)`,
                     }}
                   >
                     <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}>

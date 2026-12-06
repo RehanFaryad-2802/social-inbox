@@ -21,6 +21,7 @@ import {
 import Avatar from "@/components/avatar";
 import NotificationBell from "@/components/notification-bell";
 import { useUnreadCount } from "@/components/unread-count-provider";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 
 const tabs = [
   { href: "/", label: "Posts", icon: LayoutGrid },
@@ -46,6 +47,8 @@ export default function AppNavigation() {
   const previousPath = useRef(pathname);
   const name = session?.user?.name || "Profile";
   const email = session?.user?.email || "";
+  useScrollLock(accountPanelOpen);
+
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;

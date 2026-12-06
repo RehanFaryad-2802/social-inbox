@@ -19,6 +19,7 @@ import Avatar from "@/components/avatar";
 import DropdownMenu from "@/components/dropdown-menu";
 import NoticeInfo from "@/components/notice-info";
 import PlatformIcon from "@/components/platform-icon";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 import type {
   InboxMessage,
   InboxReply,
@@ -70,6 +71,7 @@ export default function PostDetail({
   const [replying, setReplying] = useState<Record<string, boolean>>({});
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({});
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+  useScrollLock(true);
 
   const mediaItems = useMemo<SocialPostMedia[]>(() => {
     if (post.mediaType === "carousel" && post.carouselItems?.length) {

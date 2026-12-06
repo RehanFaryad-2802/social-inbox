@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSession } from "next-auth/react";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -41,6 +42,7 @@ import FilterPanel, {
   type FilterPanelSection,
 } from "@/components/filter-panel";
 import { useUnreadCount } from "@/components/unread-count-provider";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { defaultFilterDefaults, type SavedInboxFilters } from "@/lib/app-settings";
 import { useFilterDefaults } from "@/lib/use-filter-defaults";
@@ -162,6 +164,7 @@ function conversationSearchMatches(conversation: DmConversation, query: string) 
 
 export default function InboxPage() {
   const { data: session, status } = useSession();
+  const pathname = usePathname();
   const { unreadCount: sharedUnreadCount, setUnreadCount } = useUnreadCount();
   const userId = session?.user?.id;
   const filterDefaults = useFilterDefaults(userId, "inbox");
@@ -178,6 +181,7 @@ export default function InboxPage() {
   const [stateActionError, setStateActionError] = useState("");
   const [hideNoPageCard, setHideNoPageCard] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const previousPathname = useRef(pathname);
   const [draftFilters, setDraftFilters] = useState<InboxFilters>(defaultInboxFilters);
   const [filtersReady, setFiltersReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,6 +204,22 @@ export default function InboxPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
   const inboxListRef = useRef<HTMLDivElement>(null);
+  useScrollLock(sidebarOpen);
+
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    setSidebarOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const desktopViewport = window.matchMedia("(min-width: 768px)");
+    const closeDrawerOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarOpen(false);
+    };
+    desktopViewport.addEventListener("change", closeDrawerOnDesktop);
+    return () => desktopViewport.removeEventListener("change", closeDrawerOnDesktop);
+  }, []);
 
   useEffect(() => {
     try {
