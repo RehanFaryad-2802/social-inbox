@@ -350,26 +350,28 @@ export function GmailThreadView({
                 aria-label="Reply subject"
               />
             </label>
-            <div className="flex flex-wrap gap-2">
-              <AiReplySuggestions
-                platform="gmail"
-                kind="mail"
-                threadId={conversation.key}
-                lastMessageId={latestReplyId || latest.id}
-                messages={aiMessages}
-                onApply={onReplyTextChange}
-              />
-            </div>
-            <textarea
-              autoFocus
+            <AiReplySuggestions
+              platform="gmail"
+              kind="mail"
+              threadId={conversation.key}
+              lastMessageId={latestReplyId || latest.id}
+              messages={aiMessages}
               value={replyText}
-              disabled={isSending}
-              onChange={(event) => onReplyTextChange(event.target.value)}
-              placeholder="Write your reply..."
-              aria-label="Reply to this Gmail thread"
-              rows={3}
-              className="w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:bg-slate-100"
-            />
+              multiline
+              className="relative w-full"
+              onApply={onReplyTextChange}
+            >
+              <textarea
+                autoFocus
+                value={replyText}
+                disabled={isSending}
+                onChange={(event) => onReplyTextChange(event.target.value)}
+                placeholder="Write your reply..."
+                aria-label="Reply to this Gmail thread"
+                rows={3}
+                className="w-full resize-y rounded-lg border border-slate-200 py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:bg-slate-100"
+              />
+            </AiReplySuggestions>
             <div className="flex justify-end gap-2">
               <button
                 type="button"

@@ -320,14 +320,6 @@ export default function ConversationChat({
           </select>
         )}
         <div className="flex flex-wrap gap-2">
-          <input
-            value={replyText}
-            disabled={!replyWindowOpen || isSending}
-            onChange={(event) => onReplyTextChange(event.target.value)}
-            placeholder={`Message ${conversation.senderName}...`}
-            aria-label={`Reply to ${conversation.senderName}`}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-          />
           <AiReplySuggestions
             platform={conversation.platform}
             kind="dm"
@@ -338,9 +330,19 @@ export default function ConversationChat({
               text: message.text,
               time: message.time,
             }))}
+            value={replyText}
             blocked={!replyWindowOpen}
             onApply={onReplyTextChange}
-          />
+          >
+            <input
+              value={replyText}
+              disabled={!replyWindowOpen || isSending}
+              onChange={(event) => onReplyTextChange(event.target.value)}
+              placeholder={`Message ${conversation.senderName}...`}
+              aria-label={`Reply to ${conversation.senderName}`}
+              className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+            />
+          </AiReplySuggestions>
           <button
             type="submit"
             disabled={isSending || !replyWindowOpen || !replyText.trim()}

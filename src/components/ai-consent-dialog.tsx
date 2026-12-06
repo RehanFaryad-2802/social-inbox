@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useScrollLock } from "@/lib/use-scroll-lock";
 import { getAiConsentText } from "@/lib/ai-consent";
 
@@ -19,42 +20,86 @@ export default function AiConsentDialog({
   onAllow: () => void;
   onCancel: () => void;
 }) {
+  const dialogRef = useRef<HTMLElement>(null);
   const allowButton = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef(onCancel);
+  const titleId = useId();
+  const descriptionId = useId();
   useScrollLock(open);
 
   useEffect(() => {
+    cancelRef.current = onCancel;
+  }, [onCancel]);
+
+  useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
     allowButton.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !saving) onCancel();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ));
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onCancel, open, saving]);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
-    <div className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/60 p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="ai-consent-title"
-        aria-describedby="ai-consent-description"
-        className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--foreground)] shadow-2xl sm:p-6"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        tabIndex={-1}
+        className="flex max-h-[calc(100dvh-32px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] shadow-2xl"
       >
-        <h2 id="ai-consent-title" className="text-lg font-bold">
-          Allow AI reply suggestions?
-        </h2>
-        <p id="ai-consent-description" className="mt-3 text-sm leading-6 text-[var(--muted)]">
-          {getAiConsentText(providerName)}
-        </p>
-        {error && (
-          <p role="alert" className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-[var(--foreground)]">
-            {error}
+        <header className="shrink-0 border-b border-[var(--border)] px-5 pt-5 sm:px-6 sm:pt-6">
+          <h2 id={titleId} className="text-lg font-bold">
+            Allow AI reply suggestions?
+          </h2>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+          <p id={descriptionId} className="text-sm leading-6 text-[var(--muted)]">
+            {getAiConsentText(providerName)}
           </p>
-        )}
-        <div className="mt-5 flex justify-end gap-2">
+          {error && (
+            <p role="alert" className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-[var(--foreground)]">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
           <button
             type="button"
             onClick={onCancel}
@@ -72,8 +117,9 @@ export default function AiConsentDialog({
           >
             {saving ? "Saving..." : "Allow"}
           </button>
-        </div>
+        </footer>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }

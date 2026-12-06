@@ -7,19 +7,24 @@ import {
   createHumanReviewSuggestion,
   getAiProviderConfig,
   getAiProviderName,
-  parseAiSuggestionResponse,
+  parseAiReplyResponse,
   requestAiSuggestions,
+  sanitizeAiReplyStyle,
   sanitizeAiMessages,
   type AiProviderConfig,
   type AiKind,
   type AiMessageRole,
-  type AiSuggestionResult,
-  type AiTone,
+  type AiReplyResult,
 } from "@/lib/ai-replies";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { PlatformName } from "@/lib/platforms/types";
 
 const maxRequestBytes = 20 * 1024;
+const previewMessages = [{
+  role: "them" as const,
+  text: "I really enjoyed this video. How did you get started with your channel?",
+  time: "2026-01-01T12:00:00.000Z",
+}];
 const allowedPlatforms: PlatformName[] = [
   "youtube",
   "facebook",
@@ -28,14 +33,14 @@ const allowedPlatforms: PlatformName[] = [
   "gmail",
 ];
 const allowedKinds: AiKind[] = ["dm", "comment", "mail"];
-const allowedTones: AiTone[] = ["friendly", "professional", "short"];
-
 type SuggestionRequest = {
   platform: PlatformName;
   kind: AiKind;
   threadId: string;
   lastMessageId: string;
-  tone: AiTone;
+  bypassCache: boolean;
+  preview: boolean;
+  previewStyle?: ReturnType<typeof sanitizeAiReplyStyle>;
   messages: Array<{ role: AiMessageRole; text: string; time: string }>;
 };
 
@@ -117,14 +122,27 @@ async function readLimitedBody(request: Request) {
 
 function parseRequest(value: unknown): SuggestionRequest | null {
   if (!isRecord(value)) return null;
-  const { platform, kind, threadId, lastMessageId, tone, messages } = value;
+  if (value.preview !== undefined && typeof value.preview !== "boolean") return null;
+  if (value.bypassCache !== undefined && typeof value.bypassCache !== "boolean") return null;
+  const preview = value.preview === true;
+  if (preview) {
+    return {
+      platform: "youtube",
+      kind: "comment",
+      threadId: "style-preview",
+      lastMessageId: "fake-youtube-comment-v1",
+      bypassCache: true,
+      preview: true,
+      previewStyle: sanitizeAiReplyStyle(value.aiStyle),
+      messages: previewMessages,
+    };
+  }
+  const { platform, kind, threadId, lastMessageId, messages } = value;
   if (
     typeof platform !== "string" ||
     !allowedPlatforms.includes(platform as PlatformName) ||
     typeof kind !== "string" ||
     !allowedKinds.includes(kind as AiKind) ||
-    typeof tone !== "string" ||
-    !allowedTones.includes(tone as AiTone) ||
     typeof threadId !== "string" ||
     threadId.length === 0 ||
     threadId.length > 256 ||
@@ -133,7 +151,7 @@ function parseRequest(value: unknown): SuggestionRequest | null {
     lastMessageId.length > 256 ||
     !Array.isArray(messages) ||
     messages.length === 0 ||
-    messages.length > 100
+    messages.length > 10
   ) {
     return null;
   }
@@ -158,27 +176,16 @@ function parseRequest(value: unknown): SuggestionRequest | null {
     kind: kind as AiKind,
     threadId,
     lastMessageId,
-    tone: tone as AiTone,
+    bypassCache: value.bypassCache === true,
+    preview: false,
     messages: messages as SuggestionRequest["messages"],
   };
 }
 
-function isSuggestionResult(value: unknown): value is AiSuggestionResult {
-  if (!isRecord(value) || typeof value.needsHuman !== "boolean" ||
-      !Array.isArray(value.suggestions)) return false;
-  if (value.needsHuman) {
-    return value.suggestions.length === 1 &&
-      isRecord(value.suggestions[0]) &&
-      typeof value.suggestions[0].label === "string" &&
-      typeof value.suggestions[0].text === "string";
-  }
-  if (value.suggestions.length === 0) return true;
-  return value.suggestions.length === 3 &&
-    value.suggestions.every((suggestion) =>
-      isRecord(suggestion) &&
-      typeof suggestion.label === "string" &&
-      typeof suggestion.text === "string"
-    );
+function isAiReplyResult(value: unknown): value is AiReplyResult {
+  return isRecord(value) &&
+    typeof value.reply === "string" &&
+    typeof value.needsHuman === "boolean";
 }
 
 function providerErrorResponse(error: AiProviderError, startedAt: number) {
@@ -281,7 +288,7 @@ export async function POST(request: Request) {
       startedAt,
       400,
       "The suggestion request was invalid.",
-      "Check the platform, message kind, tone, and thread messages.",
+      "Check the platform, message kind, style preferences, and thread messages.",
     );
   }
   const messages = sanitizeAiMessages(input.messages, input.kind);
@@ -309,21 +316,29 @@ export async function POST(request: Request) {
   }
 
   const userId = session.user.id;
-  const { data: settings, error: settingsError } = await supabase
-    .from("social_inbox_settings")
-    .select("ai_suggestions_enabled, ai_consent_accepted")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (settingsError) {
-    return errorResponse(
-      "settings_unavailable",
-      startedAt,
-      503,
-      "AI reply suggestions are temporarily unavailable.",
-      `Could not read settings (database code: ${settingsError.code || "unknown"}).`,
-    );
+  let settings: {
+    ai_suggestions_enabled?: boolean;
+    ai_consent_accepted?: boolean;
+    ai_style?: unknown;
+  } | null = null;
+  if (!input.preview) {
+    const { data, error: settingsError } = await supabase
+      .from("social_inbox_settings")
+      .select("ai_suggestions_enabled, ai_consent_accepted, ai_style")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (settingsError) {
+      return errorResponse(
+        "settings_unavailable",
+        startedAt,
+        503,
+        "AI reply suggestions are temporarily unavailable.",
+        `Could not read settings (database code: ${settingsError.code || "unknown"}).`,
+      );
+    }
+    settings = data;
   }
-  if (!settings?.ai_suggestions_enabled || !settings?.ai_consent_accepted) {
+  if (!input.preview && (!settings?.ai_suggestions_enabled || !settings?.ai_consent_accepted)) {
     return errorResponse(
       "consent_required",
       startedAt,
@@ -333,7 +348,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const humanReviewResult = createHumanReviewSuggestion(messages, input.kind);
+  const style = input.preview
+    ? input.previewStyle ?? sanitizeAiReplyStyle(null)
+    : sanitizeAiReplyStyle(settings?.ai_style);
+  const humanReviewResult = createHumanReviewSuggestion(messages, input.kind, style);
 
 
   const { data: withinLimit, error: limitError } = await supabase.rpc(
@@ -359,58 +377,61 @@ export async function POST(request: Request) {
     );
   }
 
-  const now = new Date();
-  const { error: pruneError } = await supabase
-    .from("social_inbox_ai_suggestion_cache")
-    .delete()
-    .lt("expires_at", now.toISOString());
-  if (pruneError) {
-    return errorResponse(
-      "cache_unavailable",
-      startedAt,
-      503,
-      "AI reply suggestions are temporarily unavailable.",
-      `Could not access the suggestion cache (database code: ${pruneError.code || "unknown"}).`,
-    );
-  }
-
   const cacheKey = createHash("sha256")
     .update(JSON.stringify([
       input.platform,
       input.kind,
       input.threadId,
       input.lastMessageId,
-      input.tone,
+      style,
     ]))
     .digest("hex");
-  const { data: cached, error: cacheReadError } = await supabase
-    .from("social_inbox_ai_suggestion_cache")
-    .select("suggestions, needs_human")
-    .eq("user_id", userId)
-    .eq("cache_key", cacheKey)
-    .gt("expires_at", now.toISOString())
-    .maybeSingle();
-  if (cacheReadError) {
-    return errorResponse(
-      "cache_unavailable",
-      startedAt,
-      503,
-      "AI reply suggestions are temporarily unavailable.",
-      `Could not read the suggestion cache (database code: ${cacheReadError.code || "unknown"}).`,
-    );
-  }
-  if (cached) {
-    const cachedResult = {
-      suggestions: cached.suggestions,
-      needsHuman: cached.needs_human,
-    };
-    if (isSuggestionResult(cachedResult)) {
-      return respond(200, startedAt, cachedResult);
+  if (!input.bypassCache && !input.preview) {
+    const now = new Date();
+    const { error: pruneError } = await supabase
+      .from("social_inbox_ai_suggestion_cache")
+      .delete()
+      .lt("expires_at", now.toISOString());
+    if (pruneError) {
+      return errorResponse(
+        "cache_unavailable",
+        startedAt,
+        503,
+        "AI reply suggestions are temporarily unavailable.",
+        `Could not access the suggestion cache (database code: ${pruneError.code || "unknown"}).`,
+      );
+    }
+
+    const { data: cached, error: cacheReadError } = await supabase
+      .from("social_inbox_ai_suggestion_cache")
+      .select("suggestions, needs_human")
+      .eq("user_id", userId)
+      .eq("cache_key", cacheKey)
+      .gt("expires_at", now.toISOString())
+      .maybeSingle();
+    if (cacheReadError) {
+      return errorResponse(
+        "cache_unavailable",
+        startedAt,
+        503,
+        "AI reply suggestions are temporarily unavailable.",
+        `Could not read the suggestion cache (database code: ${cacheReadError.code || "unknown"}).`,
+      );
+    }
+    if (cached) {
+      const cachedReply = isRecord(cached.suggestions) ? cached.suggestions.reply : null;
+      const cachedResult = {
+        reply: cachedReply,
+        needsHuman: cached.needs_human,
+      };
+      if (isAiReplyResult(cachedResult)) {
+        return respond(200, startedAt, cachedResult);
+      }
     }
   }
 
   try {
-    let result: AiSuggestionResult;
+    let result: AiReplyResult;
     if (humanReviewResult) {
       result = humanReviewResult;
     } else {
@@ -429,40 +450,39 @@ export async function POST(request: Request) {
       }
       const providerResult = await requestAiSuggestions(
         providerConfig,
+        input.platform,
         messages,
         input.kind,
-        input.tone,
+        style,
       );
       result = providerResult.blocked
-        ? { suggestions: [], needsHuman: false }
-        : parseAiSuggestionResponse(providerResult.text, input.kind);
+        ? { reply: "", needsHuman: false }
+        : parseAiReplyResponse(providerResult.text, input.platform, input.kind);
     }
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    const { error: cacheWriteError } = await supabase
-      .from("social_inbox_ai_suggestion_cache")
-      .upsert({
-        user_id: userId,
-        cache_key: cacheKey,
-        suggestions: result.suggestions,
-        needs_human: result.needsHuman,
-        expires_at: expiresAt,
-      }, { onConflict: "user_id,cache_key" });
-    if (cacheWriteError) {
-      return errorResponse(
-        "cache_unavailable",
-        startedAt,
-        503,
-        "Suggestions were created but could not be saved. Please try again.",
-        `Could not save the suggestion cache (database code: ${cacheWriteError.code || "unknown"}).`,
-      );
+    if (!input.bypassCache && !input.preview) {
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const { error: cacheWriteError } = await supabase
+        .from("social_inbox_ai_suggestion_cache")
+        .upsert({
+          user_id: userId,
+          cache_key: cacheKey,
+          suggestions: { reply: result.reply },
+          needs_human: result.needsHuman,
+          expires_at: expiresAt,
+        }, { onConflict: "user_id,cache_key" });
+      if (cacheWriteError) {
+        return errorResponse(
+          "cache_unavailable",
+          startedAt,
+          503,
+          "Suggestions were created but could not be saved. Please try again.",
+          `Could not save the suggestion cache (database code: ${cacheWriteError.code || "unknown"}).`,
+        );
+      }
     }
-    return respond(
-      200,
-      startedAt,
-      result.suggestions.length === 0
-        ? { ...result, message: "No suggestion for this message. Write your own reply." }
-        : result,
-    );
+    return respond(200, startedAt, result.reply
+      ? result
+      : { ...result, message: "No suggestion for this message. Write your own reply." });
   } catch (error) {
     if (error instanceof AiProviderError) return providerErrorResponse(error, startedAt);
     return errorResponse(

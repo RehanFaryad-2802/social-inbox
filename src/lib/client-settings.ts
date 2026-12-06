@@ -2,6 +2,7 @@ import {
   defaultAppSettings,
   isAppSettings,
   mergeAppSettings,
+  normalizeAiReplyStyle,
   type AppSettings,
 } from "@/lib/app-settings";
 
@@ -45,6 +46,7 @@ export function readLocalSettings(userId: string) {
   const normalized = {
     ...defaultAppSettings,
     ...parsed,
+    aiStyle: normalizeAiReplyStyle(parsed.aiStyle),
     aiSuggestionsEnabled: parsed.aiSuggestionsEnabled === true,
     aiConsentAccepted: parsed.aiConsentAccepted === true,
   };

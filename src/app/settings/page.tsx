@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { Moon, Trash2 } from "lucide-react";
-import { defaultAppSettings, isAppSettings, type AppSettings } from "@/lib/app-settings";
+import {
+  defaultAppSettings,
+  isAppSettings,
+  type AiReplyStyleSettings,
+  type AppSettings,
+} from "@/lib/app-settings";
 import {
   readLocalSettings,
   saveLocalSettings,
@@ -55,7 +60,22 @@ export default function SettingsPage() {
   const [aiConsentError, setAiConsentError] = useState("");
   const [aiPreferenceMessage, setAiPreferenceMessage] = useState("");
   const [aiPreferenceDetails, setAiPreferenceDetails] = useState("");
+  const [aiStyleDraftState, setAiStyleDraftState] = useState<{
+    savedKey: string;
+    value: AiReplyStyleSettings;
+  }>({ savedKey: "", value: defaultAppSettings.aiStyle });
+  const [aiStyleSaving, setAiStyleSaving] = useState(false);
+  const [aiStyleError, setAiStyleError] = useState("");
+  const [aiStyleSaved, setAiStyleSaved] = useState("");
+  const [aiStylePreviewing, setAiStylePreviewing] = useState(false);
+  const [aiStylePreview, setAiStylePreview] = useState("");
+  const [aiStylePreviewError, setAiStylePreviewError] = useState("");
   const userId = session?.user?.id;
+
+  const savedAiStyleKey = settings ? JSON.stringify(settings.aiStyle) : "";
+  const aiStyleDraft = aiStyleDraftState.savedKey === savedAiStyleKey
+    ? aiStyleDraftState.value
+    : settings?.aiStyle ?? defaultAppSettings.aiStyle;
 
   async function loadSettings() {
     const response = await fetch("/api/settings", { cache: "no-store" });
@@ -299,7 +319,7 @@ export default function SettingsPage() {
         setAiPreferenceMessage(
           "This preference is saved on this device only. AI suggestions need account settings storage.",
         );
-        setAiPreferenceDetails("Apply the Supabase AI reply suggestions migration to enable AI suggestions.");
+        setAiPreferenceDetails("Apply supabase/migrations/2026120602_ai_reply_suggestions.sql and supabase/ai_style.sql to enable AI suggestions.");
       }
       return result.storageAvailable ? "saved" : "local";
     } catch (cause) {
@@ -315,6 +335,100 @@ export default function SettingsPage() {
     const outcome = await saveAiPreferences(true, true);
     if (outcome !== "error") {
       setAiConsentOpen(false);
+    }
+  }
+
+  function updateAiStyle(
+    patch: Partial<Omit<AiReplyStyleSettings, "platformOverrides">> & {
+      platformOverrides?: Partial<AiReplyStyleSettings["platformOverrides"]>;
+    },
+  ) {
+    setAiStyleDraftState({
+      savedKey: savedAiStyleKey,
+      value: {
+        ...aiStyleDraft,
+        ...patch,
+        platformOverrides: {
+          ...aiStyleDraft.platformOverrides,
+          ...patch.platformOverrides,
+        },
+      },
+    });
+    setAiStyleSaved("");
+    setAiStyleError("");
+  }
+
+  async function saveAiStyle() {
+    setAiStyleSaving(true);
+    setAiStyleError("");
+    setAiStyleSaved("");
+    if (!userId) {
+      setAiStyleError("Sign in to save AI reply style.");
+      setAiStyleSaving(false);
+      return;
+    }
+    if (localOnly || !storageAvailable) {
+      setAiStyleError("AI reply style needs account settings storage. Apply supabase/ai_style.sql, then try again.");
+      setAiStyleSaving(false);
+      return;
+    }
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiStyle: aiStyleDraft }),
+      });
+      const result = await response.json() as SettingsResponse;
+      if (!response.ok) {
+        throw new Error(result.error || `Could not save AI reply style (HTTP ${response.status}).`);
+      }
+      if (!isAppSettings(result.settings)) {
+        throw new Error("The server returned invalid AI reply style settings.");
+      }
+      setSettings(result.settings);
+      setAiStyleDraftState({
+        savedKey: JSON.stringify(result.settings.aiStyle),
+        value: result.settings.aiStyle,
+      });
+      setStorageAvailable(true);
+      setLocalOnly(false);
+      window.localStorage.setItem("social-inbox-settings-storage-available", "true");
+      storeLocalSettings(userId, result.settings);
+      setAiStyleSaved("AI reply style saved.");
+    } catch (cause) {
+      setAiStyleError(cause instanceof Error ? cause.message : "Could not save AI reply style.");
+    } finally {
+      setAiStyleSaving(false);
+    }
+  }
+
+  async function previewAiStyle() {
+    setAiStylePreviewing(true);
+    setAiStylePreview("");
+    setAiStylePreviewError("");
+    try {
+      const response = await fetch("/api/ai/suggest-replies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preview: true, aiStyle: aiStyleDraft }),
+      });
+      const result = await response.json() as {
+        reply?: string;
+        message?: string;
+        error?: { message?: string; details?: string };
+      };
+      if (!response.ok) {
+        throw new Error(result.error?.message || `Preview failed (HTTP ${response.status}).`);
+      }
+      if (!result.reply) {
+        setAiStylePreviewError(result.message || "No preview reply was returned.");
+        return;
+      }
+      setAiStylePreview(result.reply);
+    } catch (cause) {
+      setAiStylePreviewError(cause instanceof Error ? cause.message : "Could not generate the style preview.");
+    } finally {
+      setAiStylePreviewing(false);
     }
   }
 
@@ -552,6 +666,147 @@ export default function SettingsPage() {
                     <p className="mt-1 break-words">{aiPreferenceDetails}</p>
                   </details>
                 )}
+              </div>
+            )}
+          </section>
+
+          <section className="app-card space-y-4 p-4 sm:p-6">
+            <div>
+              <h2 className="text-lg font-semibold">AI reply style</h2>
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                These preferences guide drafts. Safety rules and platform limits still apply.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm">
+                Default style
+                <select
+                  className={selectClass}
+                  value={aiStyleDraft.style}
+                  onChange={(event) => updateAiStyle({
+                    style: event.target.value as AiReplyStyleSettings["style"],
+                  })}
+                  disabled={aiStyleSaving}
+                >
+                  <option value="friendly">Friendly</option>
+                  <option value="professional">Professional</option>
+                  <option value="short">Short and casual</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                Emoji
+                <select
+                  className={selectClass}
+                  value={aiStyleDraft.emoji}
+                  onChange={(event) => updateAiStyle({
+                    emoji: event.target.value as AiReplyStyleSettings["emoji"],
+                  })}
+                  disabled={aiStyleSaving}
+                >
+                  <option value="none">None</option>
+                  <option value="some">Some</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                Length
+                <select
+                  className={selectClass}
+                  value={aiStyleDraft.length}
+                  onChange={(event) => updateAiStyle({
+                    length: event.target.value as AiReplyStyleSettings["length"],
+                  })}
+                  disabled={aiStyleSaving}
+                >
+                  <option value="short">Short</option>
+                  <option value="medium">Medium</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                Language
+                <select
+                  className={selectClass}
+                  value={aiStyleDraft.language}
+                  onChange={(event) => updateAiStyle({
+                    language: event.target.value as AiReplyStyleSettings["language"],
+                  })}
+                  disabled={aiStyleSaving}
+                >
+                  <option value="match">Match the message</option>
+                  <option value="english">Always English</option>
+                </select>
+              </label>
+            </div>
+            <label className="block text-sm">
+              Tell the AI how to reply
+              <textarea
+                value={aiStyleDraft.instructions}
+                maxLength={500}
+                rows={4}
+                onChange={(event) => updateAiStyle({ instructions: event.target.value })}
+                placeholder="I am a tech YouTuber. Reply short and friendly, thank people, use Roman Urdu if they write it, never promise anything."
+                className={`${selectClass} resize-y`}
+                disabled={aiStyleSaving}
+              />
+              <span className="mt-1 block text-right text-xs text-[var(--muted)]">
+                {aiStyleDraft.instructions.length}/500
+              </span>
+            </label>
+            <details className="rounded-lg border border-[var(--border)] p-3">
+              <summary className="cursor-pointer text-sm font-semibold">Platform-specific instructions (optional)</summary>
+              <div className="mt-3 space-y-3">
+                {([
+                  ["youtube", "YouTube"],
+                  ["facebook", "Facebook"],
+                  ["instagram", "Instagram"],
+                  ["gmail", "Gmail"],
+                ] as const).map(([platform, label]) => (
+                  <label key={platform} className="block text-sm">
+                    {label}
+                    <textarea
+                      value={aiStyleDraft.platformOverrides[platform]}
+                      maxLength={300}
+                      rows={2}
+                      onChange={(event) => updateAiStyle({
+                        platformOverrides: { [platform]: event.target.value },
+                      })}
+                      className={`${selectClass} resize-y`}
+                      disabled={aiStyleSaving}
+                    />
+                    <span className="mt-1 block text-right text-xs text-[var(--muted)]">
+                      {aiStyleDraft.platformOverrides[platform].length}/300
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </details>
+            <p className="text-xs text-[var(--muted)]">
+              Preview sends a made-up YouTube comment and these style preferences to {aiPreferences.providerName}; it does not send conversation text.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void saveAiStyle()}
+                disabled={aiStyleSaving}
+                className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {aiStyleSaving ? "Saving..." : "Save style"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void previewAiStyle()}
+                disabled={aiStylePreviewing || aiStyleSaving}
+                className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
+              >
+                {aiStylePreviewing ? "Generating preview..." : "Preview"}
+              </button>
+            </div>
+            {aiStyleSaved && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{aiStyleSaved}</p>}
+            {aiStyleError && <p role="alert" className="break-words text-sm text-rose-700 dark:text-rose-300">{aiStyleError}</p>}
+            {aiStylePreviewError && <p role="alert" className="break-words text-sm text-rose-700 dark:text-rose-300">{aiStylePreviewError}</p>}
+            {aiStylePreview && (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3">
+                <p className="text-xs font-semibold text-[var(--muted)]">Sample draft</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm">{aiStylePreview}</p>
               </div>
             )}
           </section>

@@ -3,6 +3,19 @@ export type AvatarStyle = "initials" | "icon" | "colorful";
 export type CacheRetentionDays = 0 | 1 | 7 | 30;
 export type RefreshIntervalMinutes = 0 | 1 | 5 | 15;
 export type ItemsPerPage = 20 | 50 | 100;
+export type AiReplyStyleSettings = {
+  style: "friendly" | "professional" | "short";
+  emoji: "none" | "some";
+  length: "short" | "medium";
+  language: "match" | "english";
+  instructions: string;
+  platformOverrides: {
+    youtube: string;
+    facebook: string;
+    instagram: string;
+    gmail: string;
+  };
+};
 export type SavedPostFilters = {
   platform: "all" | "youtube" | "facebook" | "instagram" | "tiktok";
   type: "all" | "video" | "image" | "text";
@@ -51,6 +64,84 @@ export const defaultFilterDefaults: FilterDefaults = {
   },
 };
 
+export const defaultAiReplyStyle: AiReplyStyleSettings = {
+  style: "friendly",
+  emoji: "some",
+  length: "short",
+  language: "match",
+  instructions: "",
+  platformOverrides: {
+    youtube: "",
+    facebook: "",
+    instagram: "",
+    gmail: "",
+  },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function cleanStyleText(value: unknown, maxLength: number) {
+  return typeof value === "string"
+    ? value
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "[token redacted]")
+      .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[token redacted]")
+      .replace(/\b(?:ya29\.[\w.-]{20,}|1\/\/[\w.-]{20,})\b/gi, "[token redacted]")
+      .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[account ID redacted]")
+      .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[token redacted]")
+      .replace(/\bAIza[0-9A-Za-z_-]{30,}\b/g, "[key redacted]")
+      .replace(/\b(?:access|refresh)?[\s_-]*token\b\s*[:=]\s*[\w.-]+/gi, "[token redacted]")
+      .replace(/\b(?:api|secret)[\s_-]*key\b\s*[:=]\s*[\w.-]+/gi, "[key redacted]")
+      .replace(/\b(?:account|user)\s*(?:id|number|#)\s*[:=#-]?\s*[\w-]+/gi, "[account ID redacted]")
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email redacted]")
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link redacted]")
+      .replace(/\+?(?:\d[\s().-]*){9,}/g, "[phone redacted]")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLength)
+    : "";
+}
+
+export function normalizeAiReplyStyle(value: unknown): AiReplyStyleSettings {
+  if (!isRecord(value)) return defaultAiReplyStyle;
+  const overrides = isRecord(value.platformOverrides) ? value.platformOverrides : {};
+  return {
+    style: value.style === "professional" || value.style === "short"
+      ? value.style
+      : "friendly",
+    emoji: value.emoji === "none" ? "none" : "some",
+    length: value.length === "medium" ? "medium" : "short",
+    language: value.language === "english" ? "english" : "match",
+    instructions: cleanStyleText(value.instructions, 500),
+    platformOverrides: {
+      youtube: cleanStyleText(overrides.youtube, 300),
+      facebook: cleanStyleText(overrides.facebook, 300),
+      instagram: cleanStyleText(overrides.instagram, 300),
+      gmail: cleanStyleText(overrides.gmail, 300),
+    },
+  };
+}
+
+function isAiReplyStyle(value: unknown): value is AiReplyStyleSettings {
+  if (!isRecord(value)) return false;
+  const platformOverrides = value.platformOverrides;
+  if (!isRecord(platformOverrides)) return false;
+  return (
+    ["friendly", "professional", "short"].includes(String(value.style)) &&
+    ["none", "some"].includes(String(value.emoji)) &&
+    ["short", "medium"].includes(String(value.length)) &&
+    ["match", "english"].includes(String(value.language)) &&
+    typeof value.instructions === "string" &&
+    value.instructions.length <= 500 &&
+    ["youtube", "facebook", "instagram", "gmail"].every((key) =>
+      typeof platformOverrides[key] === "string" &&
+      platformOverrides[key].length <= 300
+    )
+  );
+}
+
 function isSavedPostFilters(value: unknown): value is SavedPostFilters {
   if (!isRecord(value)) return false;
   return (
@@ -84,6 +175,7 @@ export type AppSettings = {
   avatarStyle: AvatarStyle;
   aiSuggestionsEnabled: boolean;
   aiConsentAccepted: boolean;
+  aiStyle: AiReplyStyleSettings;
   filterDefaults: FilterDefaults;
 };
 
@@ -96,12 +188,9 @@ export const defaultAppSettings: AppSettings = {
   avatarStyle: "initials",
   aiSuggestionsEnabled: false,
   aiConsentAccepted: false,
+  aiStyle: defaultAiReplyStyle,
   filterDefaults: defaultFilterDefaults,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 export function isFilterDefaults(value: unknown): value is FilterDefaults {
   return (
@@ -182,6 +271,7 @@ export function appSettingsFromRow(row: Record<string, unknown> | null): AppSett
       : "initials",
     aiSuggestionsEnabled: row.ai_suggestions_enabled === true,
     aiConsentAccepted: row.ai_consent_accepted === true,
+    aiStyle: normalizeAiReplyStyle(row.ai_style),
     filterDefaults: isFilterDefaults(row.filter_defaults)
       ? row.filter_defaults
       : defaultFilterDefaults,
@@ -203,6 +293,7 @@ export function isAppSettings(value: unknown): value is AppSettings {
       settings.avatarStyle === "colorful") &&
     typeof settings.aiSuggestionsEnabled === "boolean" &&
     typeof settings.aiConsentAccepted === "boolean" &&
+    isAiReplyStyle(settings.aiStyle) &&
     isFilterDefaults(settings.filterDefaults)
   );
 }
@@ -222,10 +313,16 @@ export function mergeAppSettings(
     "avatarStyle",
     "aiSuggestionsEnabled",
     "aiConsentAccepted",
+    "aiStyle",
     "filterDefaults",
   ]);
   if (entries.length === 0 || entries.some(([key]) => !allowed.has(key))) return null;
   let filterDefaults = current.filterDefaults;
+  let aiStyle = current.aiStyle;
+  if (patch.aiStyle !== undefined) {
+    if (!isRecord(patch.aiStyle)) return null;
+    aiStyle = normalizeAiReplyStyle(patch.aiStyle);
+  }
   if (patch.filterDefaults !== undefined) {
     if (!isRecord(patch.filterDefaults)) return null;
     const filterDefaultEntries = Object.entries(patch.filterDefaults);
@@ -257,6 +354,6 @@ export function mergeAppSettings(
       },
     };
   }
-  const merged = { ...current, ...patch, filterDefaults };
+  const merged = { ...current, ...patch, aiStyle, filterDefaults };
   return isAppSettings(merged) ? merged : null;
 }

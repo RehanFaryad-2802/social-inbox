@@ -2105,23 +2105,25 @@ export default function InboxPage() {
                                   time: reply.time,
                                 })),
                               ]}
+                              value={replyText[`${message.platform}-${message.id}`] ?? ""}
                               onApply={(text) => {
                                 const key = `${message.platform}-${message.id}`;
                                 setReplyText((current) => ({ ...current, [key]: text }));
                                 setReplyStatus((current) => ({ ...current, [key]: "" }));
                               }}
-                            />
-                            <input
-                              autoFocus
-                              value={replyText[`${message.platform}-${message.id}`] ?? ""}
-                              onChange={(event) => {
-                                const key = `${message.platform}-${message.id}`;
-                                setReplyText((current) => ({ ...current, [key]: event.target.value }));
-                                setReplyStatus((current) => ({ ...current, [key]: "" }));
-                              }}
-                              placeholder={`Reply on ${message.platform}...`}
-                              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
-                            />
+                            >
+                              <input
+                                autoFocus
+                                value={replyText[`${message.platform}-${message.id}`] ?? ""}
+                                onChange={(event) => {
+                                  const key = `${message.platform}-${message.id}`;
+                                  setReplyText((current) => ({ ...current, [key]: event.target.value }));
+                                  setReplyStatus((current) => ({ ...current, [key]: "" }));
+                                }}
+                                placeholder={`Reply on ${message.platform}...`}
+                                className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
+                              />
+                            </AiReplySuggestions>
                             <button
                               type="submit"
                               disabled={replying[`${message.platform}-${message.id}`] || !replyText[`${message.platform}-${message.id}`]?.trim()}
