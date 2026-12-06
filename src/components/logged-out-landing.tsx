@@ -518,10 +518,11 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
 
       <footer className="landing-footer landing-container">
         <Link className="landing-footer-brand" href="/">Social Inbox</Link>
-        <nav aria-label="Legal">
+        <nav aria-label="Footer links">
           <Link href="/privacy">Privacy Policy</Link>
           <Link href="/terms">Terms of Service</Link>
           <Link href="/data-deletion">Data Deletion</Link>
+          <Link href="/pricing">Plans</Link>
           <Link href="/notices">Notices &amp; Info</Link>
         </nav>
         <span>© 2026 Social Inbox</span>

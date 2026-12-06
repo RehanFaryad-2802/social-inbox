@@ -242,6 +242,12 @@ export default function ProfilePage() {
               )}
             </div>
             {copyStatus && <p role="status" className="mt-1 text-xs text-[var(--muted)]">{copyStatus}</p>}
+            <Link
+              href="/pricing"
+              className="mt-3 inline-flex rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+            >
+              Free plan (demo)
+            </Link>
             <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Connected platforms">
               {platforms.filter((platform) => connections.some((connection) => connection.platform === platform && connection.connected)).length > 0
                 ? platforms.filter((platform) => connections.some((connection) => connection.platform === platform && connection.connected)).map((platform) => (
