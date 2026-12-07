@@ -1598,25 +1598,17 @@ html:has(.landing-page) {
   line-height: 1.55;
 }
 
-.landing-coming-soon {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.landing-additional-platforms {
   margin-top: 22px;
 }
 
-.landing-coming-soon > strong {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.landing-coming-soon > div {
+.landing-additional-platforms > div {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.landing-coming-pill {
+.landing-platform-pill {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
@@ -1689,21 +1681,6 @@ html:has(.landing-page) {
   width: min(45%, 300px);
   margin-left: auto;
   line-height: 20px;
-}
-
-.landing-demo-tag {
-  margin-left: auto;
-  border: 1px solid rgb(16 185 129 / 25%);
-  border-radius: 999px;
-  background: rgb(16 185 129 / 9%);
-  color: #047857;
-  font-size: 8px;
-  letter-spacing: 0.06em;
-  padding: 4px 7px;
-}
-
-:root[data-theme="dark"] .landing-demo-tag {
-  color: #a7f3d0;
 }
 
 .landing-posts-mock {
@@ -2238,12 +2215,6 @@ html:has(.landing-page) {
     font-size: 10px;
   }
 
-  .landing-coming-soon {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 9px;
-  }
-
   .landing-preview-tabs {
     width: 100%;
   }
@@ -2264,11 +2235,6 @@ html:has(.landing-page) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .landing-demo-tag {
-    font-size: 7px;
-    padding-inline: 5px;
   }
 
   .landing-preview-app {

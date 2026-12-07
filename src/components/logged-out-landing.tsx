@@ -34,7 +34,6 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import AuthButtons from "@/components/auth-buttons";
 import PlanCard from "@/components/plan-card";
-import ComingSoonPill from "@/components/plan-coming-soon-pill";
 import { plans } from "@/lib/plans";
 
 const ACCESS_REQUEST_EMAIL = "owner@example.com";
@@ -76,10 +75,10 @@ const platforms: Array<{
 ];
 
 const conversations = [
-  { name: "Demo Creator", detail: "Thanks for watching the demo", platform: "YouTube", color: "youtube" },
-  { name: "Sample Viewer", detail: "A sample direct message", platform: "Instagram", color: "instagram" },
-  { name: "Example Fan", detail: "A fictional comment preview", platform: "Facebook", color: "facebook" },
-  { name: "Demo Sender", detail: "A sample email thread", platform: "Gmail", color: "gmail" },
+  { name: "Maya Chen", detail: "Thanks for the video!", platform: "YouTube", color: "youtube" },
+  { name: "Jordan Lee", detail: "Loved the new reel", platform: "Instagram", color: "instagram" },
+  { name: "Sam Taylor", detail: "Quick question about your post", platform: "Facebook", color: "facebook" },
+  { name: "Taylor Morgan", detail: "Project update attached", platform: "Gmail", color: "gmail" },
 ];
 
 const faqItems: Array<{ question: string; answer: ReactNode }> = [
@@ -95,10 +94,6 @@ const faqItems: Array<{ question: string; answer: ReactNode }> = [
   {
     question: "Can it read my private chats?",
     answer: "Only messages sent to the accounts you connect.",
-  },
-  {
-    question: "Can I post from it?",
-    answer: "Not yet. It is on the roadmap.",
   },
   {
     question: "How do I delete my data?",
@@ -160,7 +155,7 @@ function PlatformMarks() {
           </span>
         );
       })}
-      <span className="landing-more-pill">+ more coming</span>
+      <span className="landing-more-pill">+ more</span>
     </div>
   );
 }
@@ -173,7 +168,6 @@ function BrowserFrame({ address, children }: { address: string; children: ReactN
         <span aria-hidden="true" />
         <span aria-hidden="true" />
         <div className="landing-browser-address">{address}</div>
-        <strong className="landing-demo-tag">FICTIONAL DEMO</strong>
       </div>
       {children}
     </div>
@@ -182,7 +176,7 @@ function BrowserFrame({ address, children }: { address: string; children: ReactN
 
 function InboxPreview() {
   return (
-    <BrowserFrame address="Social Inbox · Inbox preview">
+    <BrowserFrame address="Social Inbox · Inbox">
       <div className="landing-preview-app">
         <aside className="landing-preview-list">
           <div className="landing-preview-title">Inbox</div>
@@ -197,19 +191,19 @@ function InboxPreview() {
             </div>
           ))}
         </aside>
-        <section className="landing-preview-chat" aria-label="Fictional demo conversation">
+        <section className="landing-preview-chat" aria-label="Conversation">
           <div className="landing-chat-heading">
-            <span className="landing-preview-avatar">DC</span>
-            <span><strong>Demo Creator</strong><small>Sample YouTube comment</small></span>
+            <span className="landing-preview-avatar">MC</span>
+            <span><strong>Maya Chen</strong><small>YouTube comment</small></span>
             <span className="landing-chat-actions"><Star /><Bookmark /></span>
           </div>
           <div className="landing-chat-body">
-            <span className="landing-date-divider">SAMPLE CONVERSATION</span>
-            <div className="landing-message incoming">This is an example comment, not a real message.</div>
-            <div className="landing-message outgoing">Thanks for checking out this fictional demo!</div>
+            <span className="landing-date-divider">TODAY</span>
+            <div className="landing-message incoming">Could you share the link to the recipe?</div>
+            <div className="landing-message outgoing">Absolutely! I’ve added it to the description.</div>
           </div>
           <div className="landing-chat-reply">
-            <span>Demo reply composer</span>
+            <span>Write a reply...</span>
             <span className="landing-reply-send"><ArrowDown /></span>
           </div>
         </section>
@@ -220,19 +214,19 @@ function InboxPreview() {
 
 function PostsPreview() {
   return (
-    <BrowserFrame address="Social Inbox · Posts preview">
+    <BrowserFrame address="Social Inbox · Posts">
       <div className="landing-posts-mock">
         <div className="landing-mock-sidebar"><Inbox /><LayoutGrid /><Mail /></div>
         <div className="landing-mock-content">
           <div className="landing-mock-heading"><strong>Posts</strong><span>Filters: All platforms</span></div>
           <div className="landing-post-card">
             <span className="landing-post-image"><Video /></span>
-            <span><strong>Sample video post</strong><small>Demo Creator · YouTube</small></span>
+            <span><strong>Behind the scenes at the studio</strong><small>Maya Chen · YouTube</small></span>
             <span className="landing-post-comments"><MessageCircle /> Comments</span>
           </div>
           <div className="landing-post-card">
             <span className="landing-post-image second"><FileText /></span>
-            <span><strong>Example photo post</strong><small>Demo Creator · Facebook</small></span>
+            <span><strong>Weekend market photos</strong><small>Sam Taylor · Facebook</small></span>
             <span className="landing-post-comments"><MessageCircle /> Comments</span>
           </div>
         </div>
@@ -243,19 +237,19 @@ function PostsPreview() {
 
 function MailPreview() {
   return (
-    <BrowserFrame address="Social Inbox · Mail preview">
+    <BrowserFrame address="Social Inbox · Mail">
       <div className="landing-mail-mock">
         <aside className="landing-mail-list">
-          <strong>Sample mail</strong>
-          <span className="is-current"><b>Demo Sender</b><small>Example project update</small></span>
-          <span><b>Sample Contact</b><small>Fictional event details</small></span>
+          <strong>Mail</strong>
+          <span className="is-current"><b>Taylor Morgan</b><small>Updated timeline for next week</small></span>
+          <span><b>Jordan Lee</b><small>Notes from our meeting</small></span>
         </aside>
         <article className="landing-mail-message">
-          <span className="landing-mail-kicker">FICTIONAL EMAIL</span>
-          <h3>Example project update</h3>
-          <p>From <strong>Demo Sender</strong> &lt;demo@example.test&gt;</p>
-          <div>This sample email illustrates how a connected Gmail thread could appear in the reader.</div>
-          <button type="button" disabled><ReplyIcon /> Reply in demo</button>
+          <span className="landing-mail-kicker">EMAIL</span>
+          <h3>Updated timeline for next week</h3>
+          <p>From <strong>Taylor Morgan</strong> &lt;taylor.morgan@example.com&gt;</p>
+          <div>The latest project update is ready to review.</div>
+          <button type="button" disabled><ReplyIcon /> Reply</button>
         </article>
       </div>
     </BrowserFrame>
@@ -368,11 +362,10 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
               </article>
             ))}
           </div>
-          <div className="landing-coming-soon">
-            <strong>Coming soon</strong>
+          <div className="landing-additional-platforms">
             <div>
               {["Threads", "Telegram", "Discord", "WhatsApp Business"].map((name) => (
-                <span className="landing-coming-pill" key={name}>{name}</span>
+                <span className="landing-platform-pill" key={name}>{name}</span>
               ))}
             </div>
           </div>
@@ -386,9 +379,6 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
             <h2 id="landing-plans-title">Free to start. Pro when you grow.</h2>
             <p>Use one account per platform for free. Upgrade for more accounts and AI help.</p>
           </div>
-          <p className="status-banner status-banner-warning mx-auto mb-5 max-w-3xl rounded-xl px-4 py-3 text-center text-sm">
-            Demo plans. No real payment is taken yet.
-          </p>
           <div className="grid items-stretch gap-4 lg:grid-cols-3">
             {plans.map((plan) => (
               <PlanCard
@@ -404,7 +394,7 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
             <ul className="mt-3 grid gap-3 sm:grid-cols-3">
               <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
                 <Users className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                <span>More accounts per platform <ComingSoonPill /></span>
+                <span>More accounts per platform</span>
               </li>
               <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
@@ -412,7 +402,7 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
               </li>
               <li className="flex items-start gap-2 text-sm text-[var(--foreground)]">
                 <Star className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                <span>Priority for important contacts <ComingSoonPill /></span>
+                <span>Priority for important contacts</span>
               </li>
             </ul>
           </div>
@@ -438,9 +428,9 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
           <div className="landing-block-heading">
             <p className="landing-eyebrow"><span /> TAKE A LOOK AROUND</p>
             <h2 id="landing-preview-title">A calmer place for every conversation</h2>
-            <p>These are fictional previews, not live account data.</p>
+            <p>Keep conversations across your connected accounts together.</p>
           </div>
-          <div className="landing-preview-tabs" role="tablist" aria-label="Product previews">
+          <div className="landing-preview-tabs" role="tablist" aria-label="Product sections">
             {(["inbox", "posts", "mail"] as const).map((tab, index) => (
               <button
                 key={tab}
@@ -552,9 +542,9 @@ export default function LoggedOutLanding({ authError }: { authError: string | nu
         </div>
       </section>
 
-      <section className="landing-roadmap-strip" aria-label="Roadmap">
+      <section className="landing-roadmap-strip" aria-label="More features">
         <div className="landing-container landing-roadmap-inner">
-          <div><p className="landing-eyebrow"><span /> ON THE ROADMAP</p><h2>More ways to stay connected</h2></div>
+          <div><h2>More ways to stay connected</h2></div>
           <div className="landing-roadmap-items">
             {["Threads", "Telegram and Discord", "WhatsApp Business", "Post upload", "Mobile app"].map((item) => (
               <span key={item}><CalendarDays aria-hidden="true" />{item}</span>

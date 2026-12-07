@@ -33,9 +33,6 @@ export default function NoticesPage() {
     <main className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
       <SectionPageHeader title="Notices & Info" />
       <div className="mx-auto max-w-4xl space-y-6 px-3 pb-10 sm:px-5">
-        <p className="status-banner status-banner-info rounded-xl px-4 py-3 text-sm">
-          Plans are a demo. No billing and no plan limits are enforced yet.
-        </p>
         <label className="relative block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
           <input

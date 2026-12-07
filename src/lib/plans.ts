@@ -1,6 +1,5 @@
 export type PlanFeature = {
   label: string;
-  comingSoon?: boolean;
 };
 
 export type PlanId = "free" | "pro" | "team";
@@ -36,10 +35,10 @@ export const plans: Plan[] = [
     description: "For creators and businesses managing more replies.",
     features: [
       { label: "Everything in Free" },
-      { label: "Up to 4 accounts per platform", comingSoon: true },
+      { label: "Up to 4 accounts per platform" },
       { label: "AI reply drafts: up to 10 per hour" },
       { label: "Custom AI reply style" },
-      { label: "Priority levels", comingSoon: true },
+      { label: "Priority levels" },
     ],
   },
   {
@@ -50,10 +49,10 @@ export const plans: Plan[] = [
     description: "More room for teams to work together.",
     features: [
       { label: "Everything in Pro" },
-      { label: "5 or more accounts per platform, fair use", comingSoon: true },
+      { label: "5 or more accounts per platform, fair use" },
       { label: "Higher AI limit" },
-      { label: "Shared inbox", comingSoon: true },
-      { label: "Reports", comingSoon: true },
+      { label: "Shared inbox" },
+      { label: "Reports" },
     ],
   },
 ];

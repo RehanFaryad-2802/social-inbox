@@ -10,24 +10,12 @@ import SectionPageHeader from "@/components/section-page-header";
 
 const frequentlyAskedQuestions = [
   {
-    question: "Is this a real payment?",
-    answer: "No, this is a demo. No payment is taken.",
-  },
-  {
     question: "What counts as an account?",
     answer: "One login or Page per platform.",
   },
-  {
-    question: "Why do some features say Coming soon?",
-    answer: "They are planned and not built yet.",
-  },
-  {
-    question: "Can I cancel anytime?",
-    answer: "Yes, once real billing exists.",
-  },
 ];
 
-function DemoPaymentDialog({
+function PlanPaymentDialog({
   open,
   onClose,
 }: {
@@ -99,12 +87,12 @@ function DemoPaymentDialog({
       >
         <header className="shrink-0 border-b border-[var(--border)] px-5 py-4">
           <h2 id={titleId} className="text-lg font-bold">
-            Payments are not enabled in this demo.
+            Plan selection
           </h2>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <p id={descriptionId} className="text-sm leading-6 text-[var(--muted)]">
-            This page shows how the plans would work.
+            No payment has been processed.
           </p>
         </div>
         <footer className="sticky bottom-0 flex shrink-0 justify-end border-t border-[var(--border)] bg-[var(--surface)] px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
@@ -140,9 +128,6 @@ export default function PricingPage() {
           </h1>
           <p className="mt-3 text-base text-[var(--muted)] sm:text-lg">
             From one account to a whole team.
-          </p>
-          <p className="status-banner status-banner-warning mx-auto mt-5 max-w-2xl rounded-xl px-4 py-3 text-left text-sm">
-            Demo page. No real payment is taken and prices are examples.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1" role="group" aria-label="Billing period">
@@ -213,7 +198,6 @@ export default function PricingPage() {
         <section aria-labelledby="plan-comparison">
           <div className="mb-4">
             <h2 id="plan-comparison" className="text-2xl font-bold">Compare plans</h2>
-            <p className="mt-1 text-sm text-[var(--muted)]">Example features and limits for this demo.</p>
           </div>
           <div
             className="contain-paint overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
@@ -261,7 +245,6 @@ export default function PricingPage() {
         <section aria-labelledby="plan-limits">
           <div className="mb-4">
             <h2 id="plan-limits" className="text-2xl font-bold">What happens at the limit</h2>
-            <p className="mt-1 text-sm text-[var(--muted)]">Static examples only. Limits are not enforced.</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <article className="app-card p-5">
@@ -307,7 +290,7 @@ export default function PricingPage() {
           </div>
         </section>
       </div>
-      <DemoPaymentDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
+      <PlanPaymentDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
     </main>
   );
 }

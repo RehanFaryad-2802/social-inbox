@@ -805,7 +805,6 @@ export default function SettingsPage() {
             {aiStylePreviewError && <p role="alert" className="break-words text-sm text-rose-700 dark:text-rose-300">{aiStylePreviewError}</p>}
             {aiStylePreview && (
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3">
-                <p className="text-xs font-semibold text-[var(--muted)]">Sample draft</p>
                 <p className="mt-1 whitespace-pre-wrap text-sm">{aiStylePreview}</p>
               </div>
             )}

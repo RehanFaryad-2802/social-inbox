@@ -1,6 +1,5 @@
 import { Check, Star } from "lucide-react";
 import type { Plan } from "@/lib/plans";
-import ComingSoonPill from "@/components/plan-coming-soon-pill";
 
 export default function PlanCard({
   plan,
@@ -42,7 +41,7 @@ export default function PlanCard({
           </span>
         </div>
         {yearly && plan.id !== "free" && (
-          <p className="mt-1 text-xs text-[var(--muted)]">Billed yearly (example price)</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">Billed yearly</p>
         )}
       </div>
 
@@ -54,7 +53,6 @@ export default function PlanCard({
             <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
             <span className="min-w-0">
               {feature.label}
-              {feature.comingSoon && <ComingSoonPill />}
             </span>
           </li>
         ))}
