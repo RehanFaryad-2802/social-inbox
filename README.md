@@ -30,6 +30,8 @@ The TikTok creator settings are loaded from `creator_info/query` when the Create
 
 Scheduled posts are dispatched by `/api/cron/publish-scheduled` once per minute. Set `CRON_SECRET` in the deployment environment and use a Vercel plan that supports minute-level Cron Jobs. The Create page accepts schedules from 5 minutes to 30 days ahead, using the browser's local time zone.
 
+If an existing deployment reports that `scheduled_at` is missing from the `publish_targets` schema cache, apply `supabase/migrations/2026120801_publish_target_scheduled_at.sql` in the Supabase SQL editor. It adds the column and asks PostgREST to reload its schema.
+
 ## Instagram connection setup
 
 Instagram connects through the existing Facebook Login flow. Link your Instagram professional account to the Facebook Page you manage, and grant the app the requested Page and Instagram permissions. Register both OAuth redirect URIs in the Meta app dashboard:

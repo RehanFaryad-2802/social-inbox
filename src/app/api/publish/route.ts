@@ -481,7 +481,11 @@ export async function POST(request: Request) {
       .select("id,platform,status,scheduled_at");
     if (targetError || !insertedTargets) {
       await supabase.from("publish_jobs").delete().eq("id", jobId);
-      return NextResponse.json({ error: `Could not create publish targets. (${targetError?.message || "No targets were returned."})` }, { status: 503 });
+      const details = targetError?.message || "No targets were returned.";
+      const errorMessage = /scheduled_at/i.test(details) && /schema cache/i.test(details)
+        ? `The publishing database needs an update. Run supabase/migrations/2026120801_publish_target_scheduled_at.sql in the Supabase SQL editor, then try again. Details: ${details}`
+        : `Could not create publish targets. (${details})`;
+      return NextResponse.json({ error: errorMessage }, { status: 503 });
     }
 
     return NextResponse.json({

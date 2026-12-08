@@ -1720,6 +1720,9 @@ export default function CreatePostPage() {
               <option value="private">Private</option>
             </select>
           </label>
+          <p className="text-xs text-[var(--muted)]">
+            YouTube&apos;s upload API can&apos;t set comment availability. Change it in YouTube Studio after publishing.
+          </p>
           <fieldset>
             <legend className="mb-1 text-sm font-semibold">Made for kids? <span className="text-rose-600">*</span></legend>
             <div className="flex gap-4 text-sm">
