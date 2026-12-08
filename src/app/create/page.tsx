@@ -267,7 +267,7 @@ async function uploadToSignedUrl(
 
   await new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", signed.uploadUrl as string);
+    request.open("PUT", signed.uploadUrl as string);
     request.setRequestHeader("Content-Type", contentType);
     request.setRequestHeader("x-upsert", "false");
     request.upload.onprogress = (event) => {
@@ -279,7 +279,17 @@ async function uploadToSignedUrl(
         onProgress(100);
         resolve();
       } else {
-        reject(new Error(`Private storage rejected the media upload (HTTP ${request.status}).`));
+        let detail = "";
+        try {
+          const response = JSON.parse(request.responseText) as { message?: unknown; error?: unknown };
+          if (typeof response.message === "string") detail = response.message;
+          else if (typeof response.error === "string") detail = response.error;
+        } catch {
+          detail = request.responseText.trim().slice(0, 300);
+        }
+        reject(new Error(
+          `Private storage rejected the media upload (HTTP ${request.status})${detail ? `: ${detail}` : "."}`,
+        ));
       }
     };
     request.send(file);
