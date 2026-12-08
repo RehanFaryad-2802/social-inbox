@@ -35,6 +35,11 @@ type ValidTikTokToken = {
 
 const stateCookie = "social-inbox-connect-tiktok";
 const verifierCookie = "social-inbox-connect-tiktok-pkce";
+const requestedScopes = "user.info.basic,video.list,video.publish";
+
+function parseTikTokScopes(scopes: string | undefined) {
+  return scopes?.split(/[,\s]+/).map((scope) => scope.trim()).filter(Boolean) ?? [];
+}
 
 function getSecret() {
   const secret = process.env.NEXTAUTH_SECRET;
@@ -144,10 +149,11 @@ export async function beginTikTokConnection(request: NextRequest) {
     expiresAt: Date.now() + 10 * 60 * 1000,
   };
   const authorizationUrl = new URL("https://www.tiktok.com/v2/auth/authorize/");
+  console.info("[tiktok-oauth] requested scopes", { scopes: requestedScopes });
   authorizationUrl.search = new URLSearchParams({
     client_key: clientKey,
     response_type: "code",
-    scope: "user.info.basic,video.list,video.publish",
+    scope: requestedScopes,
     redirect_uri: getCallbackUrl(baseUrl),
     state: nonce,
     code_challenge: challenge,
@@ -254,6 +260,8 @@ export async function completeTikTokConnection(request: NextRequest) {
 
   try {
     const token = await exchangeCode(code, verifier, getCallbackUrl(baseUrl));
+    const grantedScopes = parseTikTokScopes(token.scope);
+    console.info("[tiktok-oauth] granted scopes", { scopes: grantedScopes });
     const now = Math.floor(Date.now() / 1000);
     const refreshExpiresAt = Number.isFinite(token.refreshExpiresIn) && token.refreshExpiresIn
       ? now + token.refreshExpiresIn
@@ -265,9 +273,7 @@ export async function completeTikTokConnection(request: NextRequest) {
       accessToken: token.accessToken,
       refreshToken: token.refreshToken,
       expiresAt: now + token.expiresIn,
-      scopes: typeof token.scope === "string"
-        ? token.scope.split(",").map((scope) => scope.trim()).filter(Boolean)
-        : [],
+      scopes: grantedScopes,
       metadata: {
         accountName: "TikTok account",
         ...(refreshExpiresAt ? { refreshTokenExpiresAt: refreshExpiresAt } : {}),

@@ -107,7 +107,7 @@ export async function GET() {
               ? "Reconnect Google to allow uploads."
               : platform === "facebook" || platform === "instagram"
                 ? "Reconnect Facebook to allow posting."
-                : "Reconnect TikTok to allow direct posting."
+                : "Reconnect TikTok to allow posting."
             : undefined,
           statusMessage,
           error: connectionError,

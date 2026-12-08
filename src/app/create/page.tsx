@@ -1723,6 +1723,9 @@ export default function CreatePostPage() {
                       const connection = connections.find((item) => item.platform === platform);
                       const canUse = canSelectPlatform(platform);
                       const needsReconnect = Boolean(connection?.publishingMessage) && !dryRun;
+                      const needsTikTokPermission = platform === "tiktok" &&
+                        connected(platform) &&
+                        connection?.publishingReady === false;
                       const liveNotReady = !dryRun && connected(platform) && (
                         connection?.publishingReady !== true ||
                         (platform === "tiktok" && tiktokCreatorInfo === null)
@@ -1734,7 +1737,9 @@ export default function CreatePostPage() {
                         <p className="font-semibold">{createPlatforms[platform].name}</p>
                         <p className="text-xs text-[var(--muted)]">
                           {connectionsLoaded
-                            ? needsReconnect
+                            ? needsTikTokPermission
+                              ? "Needs permission"
+                              : needsReconnect
                               ? connection?.publishingMessage
                               : connected(platform)
                                 ? connection?.accountName || "Connected"
@@ -1752,6 +1757,10 @@ export default function CreatePostPage() {
                           checked={selected[platform]}
                           onChange={(value) => togglePlatform(platform, value)}
                         />
+                      ) : connectionsLoaded && needsTikTokPermission ? (
+                        <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                          Needs permission
+                        </span>
                       ) : connectionsLoaded && (needsReconnect || connection?.status === "token_expired") ? (
                         <Link href={createPlatforms[platform].connectHref} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                           Reconnect <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
@@ -1770,6 +1779,15 @@ export default function CreatePostPage() {
                         <span className="h-6 w-11 animate-pulse rounded-full bg-[var(--surface-muted)]" />
                       )}
                     </div>
+                    {needsTikTokPermission && (
+                      <div role="status" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                        <p className="font-semibold">Reconnect TikTok to allow posting</p>
+                        <p className="mt-1 text-[var(--muted)]">The TikTok account did not grant the video.publish permission.</p>
+                        <Link href={createPlatforms.tiktok.connectHref} className="mt-2 inline-flex font-semibold underline underline-offset-2">
+                          Reconnect TikTok
+                        </Link>
+                      </div>
+                    )}
                     {selected[platform] && canUse && (
                       <>
                         <details className="group mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
