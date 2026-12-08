@@ -212,7 +212,7 @@ function providerErrorResponse(error: AiProviderError, startedAt: number) {
       error.code,
       startedAt,
       429,
-      "The free AI limit is reached. Try again in a minute.",
+      "The AI provider's quota is temporarily exhausted. Try again later.",
       "Gemini returned a quota or rate-limit response after one retry.",
     );
   }
@@ -353,29 +353,6 @@ export async function POST(request: Request) {
     : sanitizeAiReplyStyle(settings?.ai_style);
   const humanReviewResult = createHumanReviewSuggestion(messages, input.kind, style);
 
-
-  const { data: withinLimit, error: limitError } = await supabase.rpc(
-    "consume_social_inbox_ai_suggestion",
-    { target_user_id: userId },
-  );
-  if (limitError) {
-    return errorResponse(
-      "rate_limit_unavailable",
-      startedAt,
-      503,
-      "AI reply suggestions are temporarily unavailable.",
-      `Could not check the request limit (database code: ${limitError.code || "unknown"}).`,
-    );
-  }
-  if (withinLimit !== true) {
-    return errorResponse(
-      "rate_limited",
-      startedAt,
-      429,
-      "You have reached the 10-suggestions-per-hour limit. Try again later.",
-      "The account limit is 10 requests per hour.",
-    );
-  }
 
   const cacheKey = createHash("sha256")
     .update(JSON.stringify([

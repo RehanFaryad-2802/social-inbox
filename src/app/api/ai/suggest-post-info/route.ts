@@ -133,17 +133,6 @@ export async function POST(request: Request) {
     return errorResponse(403, "Enable AI suggestions and accept the privacy notice in Settings first.", "AI suggestions require account-level consent.");
   }
 
-  const { data: withinLimit, error: limitError } = await supabase.rpc(
-    "consume_social_inbox_ai_suggestion",
-    { target_user_id: session.user.id },
-  );
-  if (limitError) {
-    return errorResponse(503, "AI suggestions are temporarily unavailable.", `Could not check the request limit (database code: ${limitError.code || "unknown"}).`);
-  }
-  if (withinLimit !== true) {
-    return errorResponse(429, "You have reached the 10-suggestions-per-hour limit. Try again later.", "The account limit is 10 requests per hour.");
-  }
-
   try {
     const providerConfig = getAiProviderConfig();
     const result = await requestAiPostInfo(
@@ -201,14 +190,21 @@ export async function POST(request: Request) {
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof AiProviderError) {
+      const providerLimited = error.code === "free_limit";
       const status = error.code === "missing_key" || error.code === "invalid_provider"
         ? 503
-        : error.code === "free_limit"
+        : providerLimited
           ? 429
           : error.code === "provider_timeout"
             ? 504
             : 502;
-      return errorResponse(status, "The AI draft could not be created. Please try again.", `AI provider error: ${error.code}.`);
+      return errorResponse(
+        status,
+        providerLimited
+          ? "The AI provider's quota is temporarily exhausted. Try again later."
+          : "The AI draft could not be created. Please try again.",
+        `AI provider error: ${error.code}.`,
+      );
     }
     return errorResponse(502, "The AI draft could not be created. Please try again.", "The configured provider request failed.");
   }

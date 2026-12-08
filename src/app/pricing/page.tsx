@@ -250,14 +250,11 @@ export default function PricingPage() {
             <article className="app-card p-5">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                <h3 className="font-bold">AI limit</h3>
+                <h3 className="font-bold">AI availability</h3>
               </div>
               <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                You have reached the 10-suggestions-per-hour limit. Try again later.
+                There is no hourly app limit. AI use is subject to the configured provider&apos;s quotas and availability.
               </p>
-              <Link href="#team" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-300">
-                See Team plan <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
             </article>
             <article className="app-card p-5">
               <div className="flex items-center gap-2">

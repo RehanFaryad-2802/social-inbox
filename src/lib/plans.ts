@@ -24,7 +24,7 @@ export const plans: Plan[] = [
       { label: "1 account per platform" },
       { label: "Unified inbox" },
       { label: "Filters and saved replies" },
-      { label: "A few AI reply tries" },
+      { label: "AI reply drafts (provider limits apply)" },
     ],
   },
   {
@@ -36,7 +36,6 @@ export const plans: Plan[] = [
     features: [
       { label: "Everything in Free" },
       { label: "Up to 4 accounts per platform" },
-      { label: "AI reply drafts: up to 10 per hour" },
       { label: "Custom AI reply style" },
       { label: "Priority levels" },
     ],
@@ -50,7 +49,6 @@ export const plans: Plan[] = [
     features: [
       { label: "Everything in Pro" },
       { label: "5 or more accounts per platform, fair use" },
-      { label: "Higher AI limit" },
       { label: "Shared inbox" },
       { label: "Reports" },
     ],
@@ -59,7 +57,7 @@ export const plans: Plan[] = [
 
 export const planComparisonRows: { feature: string; values: (string | boolean)[] }[] = [
   { feature: "Accounts per platform", values: ["1", "Up to 4", "5 or more"] },
-  { feature: "AI reply drafts", values: ["Limited", "10 per hour", "Higher limit"] },
+  { feature: "AI reply drafts", values: ["Provider limits apply", "Provider limits apply", "Provider limits apply"] },
   { feature: "Custom AI style", values: [false, true, true] },
   { feature: "Priority levels", values: [false, true, true] },
   { feature: "Shared inbox", values: [false, false, true] },
