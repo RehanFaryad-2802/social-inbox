@@ -9,6 +9,7 @@ type FacebookSettings = {
   pageId: string;
   message: string;
   videoTitle: string;
+  scheduledAt?: string | null;
 };
 
 type GraphRecord = Record<string, unknown>;
@@ -19,6 +20,14 @@ function isRecord(value: unknown): value is GraphRecord {
 
 function getExternalUrl(id: string) {
   return `https://www.facebook.com/${encodeURIComponent(id)}`;
+}
+
+function scheduleFields(scheduledAt?: string | null): Record<string, string> {
+  if (!scheduledAt) return {};
+  return {
+    published: "false",
+    scheduled_publish_time: String(Math.floor(Date.parse(scheduledAt) / 1000)),
+  };
 }
 
 async function graphRequest(
@@ -150,6 +159,11 @@ async function waitForVideo(
         ? result.permalink_url
         : `https://www.facebook.com/${encodeURIComponent(pageId)}/videos/${encodeURIComponent(videoId)}`;
     }
+    if (videoStatus === "scheduled") {
+      return typeof result.permalink_url === "string"
+        ? result.permalink_url
+        : `https://www.facebook.com/${encodeURIComponent(pageId)}/videos/${encodeURIComponent(videoId)}`;
+    }
     if (videoStatus === "error" || videoStatus === "expired") {
       throw new PublishingError(
         "Facebook couldn't finish processing the video.",
@@ -193,6 +207,7 @@ export async function publishFacebookPage(input: {
           file_url: input.mediaUrls[videoIndex] ?? "",
           description: input.settings.message,
           ...(input.settings.videoTitle ? { title: input.settings.videoTitle } : {}),
+          ...scheduleFields(input.settings.scheduledAt),
         },
         pageToken,
         secrets,
@@ -209,20 +224,28 @@ export async function publishFacebookPage(input: {
       secrets,
       input.onProcessing,
     );
-    return { externalId: videoId, externalUrl };
+    return {
+      externalId: videoId,
+      externalUrl,
+      ...(input.settings.scheduledAt ? { status: "scheduled" as const } : {}),
+    };
   }
 
   if (media.length === 0) {
     const result = await postForm(
       `${encodeURIComponent(input.settings.pageId)}/feed`,
-      { message: input.settings.message },
+      { message: input.settings.message, ...scheduleFields(input.settings.scheduledAt) },
       pageToken,
       secrets,
     );
     if (typeof result.id !== "string") {
       throw new PublishingError("Facebook did not return a post ID.", "The Page feed response did not contain an id.");
     }
-    return { externalId: result.id, externalUrl: getExternalUrl(result.id) };
+    return {
+      externalId: result.id,
+      externalUrl: getExternalUrl(result.id),
+      ...(input.settings.scheduledAt ? { status: "scheduled" as const } : {}),
+    };
   }
 
   const photoIds: string[] = [];
@@ -238,7 +261,10 @@ export async function publishFacebookPage(input: {
       `${encodeURIComponent(input.settings.pageId)}/photos`,
       {
         url: input.mediaUrls[mediaIndex] ?? "",
-        published: media.length === 1 ? "true" : "false",
+        ...(media.length === 1 && !input.settings.scheduledAt
+          ? { published: "true" }
+          : { published: "false" }),
+        ...(media.length === 1 ? scheduleFields(input.settings.scheduledAt) : {}),
         ...(media.length === 1 ? { message: input.settings.message } : {}),
       },
       pageToken,
@@ -250,7 +276,11 @@ export async function publishFacebookPage(input: {
     }
     if (media.length === 1) {
       const postId = typeof response.post_id === "string" ? response.post_id : photoId;
-      return { externalId: postId, externalUrl: getExternalUrl(postId) };
+      return {
+        externalId: postId,
+        externalUrl: getExternalUrl(postId),
+        ...(input.settings.scheduledAt ? { status: "scheduled" as const } : {}),
+      };
     }
     photoIds.push(photoId);
   }
@@ -258,7 +288,10 @@ export async function publishFacebookPage(input: {
   const attachedMedia: Record<string, string>[] = photoIds.map((photoId) => ({
     media_fbid: photoId,
   }));
-  const fields: Record<string, string> = { message: input.settings.message };
+  const fields: Record<string, string> = {
+    message: input.settings.message,
+    ...scheduleFields(input.settings.scheduledAt),
+  };
   attachedMedia.forEach((item, index) => {
     fields[`attached_media[${index}]`] = JSON.stringify(item);
   });
@@ -271,5 +304,9 @@ export async function publishFacebookPage(input: {
   if (typeof album.id !== "string") {
     throw new PublishingError("Facebook did not return a carousel post ID.", "The Page feed response did not contain an id.");
   }
-  return { externalId: album.id, externalUrl: getExternalUrl(album.id) };
+  return {
+    externalId: album.id,
+    externalUrl: getExternalUrl(album.id),
+    ...(input.settings.scheduledAt ? { status: "scheduled" as const } : {}),
+  };
 }

@@ -11,6 +11,7 @@ type YouTubeSettings = {
   visibility: "public" | "unlisted" | "private";
   madeForKids: boolean;
   playlist: string;
+  scheduledAt?: string | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -152,7 +153,13 @@ export async function publishYouTubeVideo(input: {
   mediaUrls: string[];
   existingVideoId?: string | null;
   onProcessing: () => Promise<void>;
-}): Promise<{ externalId: string; externalUrl: string; message?: string; details?: string }> {
+}): Promise<{
+  externalId: string;
+  externalUrl: string;
+  status?: "scheduled";
+  message?: string;
+  details?: string;
+}> {
   const videoIndex = input.media.findIndex((file) => file.role === "media" && file.type === "video");
   if (videoIndex < 0) {
     throw new PublishingError("Choose a video to publish to YouTube.", "No video file was attached to this job.");
@@ -192,8 +199,11 @@ export async function publishYouTubeVideo(input: {
           categoryId: input.settings.category,
         },
         status: {
-          privacyStatus: input.settings.visibility,
+          privacyStatus: input.settings.scheduledAt ? "private" : input.settings.visibility,
           selfDeclaredMadeForKids: input.settings.madeForKids,
+          ...(input.settings.scheduledAt
+            ? { publishAt: new Date(input.settings.scheduledAt).toISOString() }
+            : {}),
         },
       }),
       cache: "no-store",
@@ -236,6 +246,7 @@ export async function publishYouTubeVideo(input: {
   return {
     externalId: videoId,
     externalUrl: externalUrl(videoId),
+    ...(input.settings.scheduledAt ? { status: "scheduled" as const } : {}),
     ...thumbnailWarning,
   };
 }

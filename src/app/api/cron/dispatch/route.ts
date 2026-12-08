@@ -27,12 +27,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "NEXTAUTH_URL must use HTTPS." }, { status: 503 });
   }
 
-  const now = new Date().toISOString();
   const { data: dueTargets, error } = await getSupabaseAdmin()
     .from("publish_targets")
     .select("id")
+    .in("platform", ["instagram", "tiktok"])
     .eq("status", "scheduled")
-    .lte("scheduled_at", now)
+    .lte("scheduled_at", new Date().toISOString())
     .order("scheduled_at", { ascending: true })
     .limit(25);
   if (error) {

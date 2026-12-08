@@ -1,0 +1,30 @@
+name: Dispatch scheduled posts
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: scheduled-post-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch due posts
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -eu
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Configure APP_URL and CRON_SECRET in the repository Actions secrets."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --max-time 300 \
+            --request GET \
+            --url "${APP_URL%/}/api/cron/dispatch" \
+            --header "Authorization: Bearer ${CRON_SECRET}"

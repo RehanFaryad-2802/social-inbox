@@ -126,6 +126,7 @@ const initialForm: CreateForm = {
 };
 
 const minimumScheduleLeadMs = 5 * 60 * 1000;
+const facebookScheduleLeadMs = 10 * 60 * 1000;
 const maximumScheduleLeadMs = 30 * 24 * 60 * 60 * 1000;
 const activeJobStorageKey = "social-inbox-active-publish-job";
 const officialExtraSettings: Record<CreatePlatform, { label: string; href: string; description: string }> = {
@@ -156,10 +157,12 @@ function toLocalDateTimeInput(date: Date) {
   return localDate.toISOString().slice(0, 16);
 }
 
-function scheduleLimits() {
+function scheduleLimits(platform: CreatePlatform) {
   const now = Date.now();
   return {
-    min: toLocalDateTimeInput(new Date(now + minimumScheduleLeadMs)),
+    min: toLocalDateTimeInput(new Date(
+      now + (platform === "facebook" ? facebookScheduleLeadMs : minimumScheduleLeadMs),
+    )),
     max: toLocalDateTimeInput(new Date(now + maximumScheduleLeadMs)),
   };
 }
@@ -754,7 +757,9 @@ export default function CreatePostPage() {
           targets.every((target) =>
             target.status === "published" ||
             target.status === "published_privately" ||
-            target.status === "failed",
+            target.status === "failed" ||
+            (target.status === "scheduled" &&
+              (target.platform === "youtube" || target.platform === "facebook")),
           );
         if (complete) {
           setPublishing(false);
@@ -772,14 +777,20 @@ export default function CreatePostPage() {
             target.status === "processing",
           );
           const nextScheduledAt = targets
-            .filter((target) => target.status === "scheduled" && target.scheduledAt)
+            .filter((target) =>
+              target.status === "scheduled" &&
+              target.scheduledAt &&
+              (target.platform === "instagram" || target.platform === "tiktok"),
+            )
             .map((target) => Date.parse(target.scheduledAt!))
             .filter(Number.isFinite)
             .sort((left, right) => left - right)[0];
           const delay = hasActiveTarget
             ? 3000
             : nextScheduledAt
-              ? Math.max(1000, Math.min(60_000, nextScheduledAt - Date.now() + 5000))
+              ? nextScheduledAt > Date.now()
+                ? Math.max(1000, Math.min(60_000, nextScheduledAt - Date.now() + 5000))
+                : 30_000
               : 30_000;
           timer = window.setTimeout(() => void poll(), delay);
         }
@@ -1147,8 +1158,9 @@ export default function CreatePostPage() {
     const scheduledAt = form.schedule[platform];
     if (scheduledAt) {
       const timestamp = new Date(scheduledAt).getTime();
-      if (!Number.isFinite(timestamp) || timestamp <= Date.now() + 60_000) {
-        errors.push("Schedule posts at least one minute in the future.");
+      const minimumLead = platform === "facebook" ? facebookScheduleLeadMs : minimumScheduleLeadMs;
+      if (!Number.isFinite(timestamp) || timestamp <= Date.now() + minimumLead) {
+        errors.push(`Schedule posts at least ${platform === "facebook" ? "10" : "5"} minutes in the future.`);
       } else if (timestamp > Date.now() + maximumScheduleLeadMs) {
         errors.push("Posts can only be scheduled up to 30 days ahead.");
       }
@@ -1399,7 +1411,11 @@ export default function CreatePostPage() {
           scheduledAt: target.scheduled_at,
         },
       ])) as Partial<Record<CreatePlatform, PlatformResult>>);
-      await Promise.all(created.targets.filter((target) => target.status !== "scheduled").map(async (target) => {
+      await Promise.all(created.targets.filter((target) =>
+        target.status !== "scheduled" ||
+        target.platform === "youtube" ||
+        target.platform === "facebook",
+      ).map(async (target) => {
         try {
           const runResponse = await fetch(`/api/publish/${encodeURIComponent(target.id)}/run`, {
             method: "POST",
@@ -1605,7 +1621,7 @@ export default function CreatePostPage() {
   }
 
   function renderDeliverySettings(platform: CreatePlatform) {
-    const limits = scheduleLimits();
+    const limits = scheduleLimits(platform);
     const scheduledAt = form.schedule[platform];
     const scheduleLocked = Boolean(jobId && results[platform]?.targetId);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
@@ -1614,6 +1630,11 @@ export default function CreatePostPage() {
         <div>
           <h3 className="text-sm font-semibold">Publishing time</h3>
           <p className="mt-0.5 text-xs text-[var(--muted)]">Choose when this platform should publish automatically.</p>
+          {(platform === "instagram" || platform === "tiktok") && (
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              Scheduled posts for Instagram and TikTok can be a few minutes late.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label={`${createPlatforms[platform].name} publishing time`}>
           <button
@@ -1660,7 +1681,7 @@ export default function CreatePostPage() {
               className={`${textFieldClass} disabled:cursor-not-allowed disabled:opacity-60`}
             />
             <p className="mt-1 text-[11px] text-[var(--muted)]">
-              Uses {timeZone}. Schedule at least 5 minutes ahead, up to 30 days.
+              Uses {timeZone}. Schedule at least {platform === "facebook" ? "10" : "5"} minutes ahead, up to 30 days.
               {scheduleLocked ? " This publish job is already queued." : ""}
             </p>
           </label>

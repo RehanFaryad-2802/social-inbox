@@ -99,12 +99,20 @@ function mediaTypeFor(media: PublishMediaFile[]) {
   return media.some((item) => item.role === "media") ? "images" : "text";
 }
 
-function parseScheduledAt(value: unknown): { scheduledAt: string | null; error?: string } {
+function parseScheduledAt(
+  value: unknown,
+  platform: CreatePlatform,
+): { scheduledAt: string | null; error?: string } {
   if (value === undefined || value === null || value === "") return { scheduledAt: null };
   if (typeof value !== "string") return { scheduledAt: null, error: "Choose a valid scheduled time." };
   const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp) || timestamp <= Date.now() + 60_000) {
-    return { scheduledAt: null, error: "Scheduled posts must be at least one minute in the future." };
+  const minimumLeadMs = platform === "facebook" ? 10 * 60_000 : 5 * 60_000;
+  const minimumLeadMinutes = platform === "facebook" ? 10 : 5;
+  if (!Number.isFinite(timestamp) || timestamp <= Date.now() + minimumLeadMs) {
+    return {
+      scheduledAt: null,
+      error: `Scheduled posts must be at least ${minimumLeadMinutes} minutes in the future.`,
+    };
   }
   if (timestamp > Date.now() + maximumScheduleLeadMs) {
     return { scheduledAt: null, error: "Posts can only be scheduled up to 30 days ahead." };
@@ -422,22 +430,26 @@ export async function POST(request: Request) {
       if (!dryRun && target.platform === "youtube" && mediaType !== "video") {
         return NextResponse.json({ error: "YouTube publishing requires a video." }, { status: 400 });
       }
-      const schedule = parseScheduledAt(target.settings.scheduledAt);
+      const schedule = parseScheduledAt(target.settings.scheduledAt, target.platform);
       if (schedule.error) return NextResponse.json({ error: schedule.error }, { status: 400 });
       scheduledAtByPlatform.set(target.platform, schedule.scheduledAt);
     }
 
     const jobId = randomUUID();
-    const storedTargets = input.targets.map((target) => ({
-      job_id: jobId,
-      platform: target.platform,
-      account_id: target.platform === "facebook"
-        ? String(target.settings.pageId)
-        : platformAccounts.get(target.platform)?.providerAccountId ?? session.user.id,
-      settings: { ...target.settings, dryRun },
-      scheduled_at: scheduledAtByPlatform.get(target.platform),
-      status: scheduledAtByPlatform.get(target.platform) ? "scheduled" : "waiting",
-    }));
+    const storedTargets = input.targets.map((target) => {
+      const scheduledAt = scheduledAtByPlatform.get(target.platform);
+      const platformSchedulesPosts = target.platform === "youtube" || target.platform === "facebook";
+      return {
+        job_id: jobId,
+        platform: target.platform,
+        account_id: target.platform === "facebook"
+          ? String(target.settings.pageId)
+          : platformAccounts.get(target.platform)?.providerAccountId ?? session.user.id,
+        settings: { ...target.settings, dryRun },
+        scheduled_at: scheduledAt,
+        status: scheduledAt && !platformSchedulesPosts ? "scheduled" : "waiting",
+      };
+    });
     const { error: jobError } = await supabase.from("publish_jobs").insert({
       id: jobId,
       user_id: session.user.id,

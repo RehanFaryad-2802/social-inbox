@@ -172,7 +172,7 @@ async function executeTarget(targetId: string, userId: string) {
       let result: {
         externalId: string;
         externalUrl: string | null;
-        status?: "published" | "published_privately";
+        status?: "scheduled" | "published" | "published_privately";
         message?: string;
         details?: string;
       };
@@ -191,6 +191,9 @@ async function executeTarget(targetId: string, userId: string) {
               : "private",
             madeForKids: activeTarget.settings.madeForKids === true,
             playlist: String(activeTarget.settings.playlist ?? ""),
+            scheduledAt: typeof activeTarget.settings.scheduledAt === "string"
+              ? activeTarget.settings.scheduledAt
+              : null,
           },
           media: activeJob.media,
           mediaUrls,
@@ -204,6 +207,9 @@ async function executeTarget(targetId: string, userId: string) {
             pageId: activeTarget.account_id,
             message: String(activeTarget.settings.message ?? ""),
             videoTitle: String(activeTarget.settings.videoTitle ?? ""),
+            scheduledAt: typeof activeTarget.settings.scheduledAt === "string"
+              ? activeTarget.settings.scheduledAt
+              : null,
           },
           media: activeJob.media,
           mediaUrls,
@@ -358,7 +364,7 @@ export async function POST(
   const supabase = getSupabaseAdmin();
   const { data: target, error: targetError } = await supabase
     .from("publish_targets")
-    .select("id,job_id,status,scheduled_at")
+    .select("id,job_id,platform,status,scheduled_at")
     .eq("id", targetId)
     .maybeSingle();
   if (targetError || !target) {
@@ -374,7 +380,9 @@ export async function POST(
   }
   const userId = job.user_id;
   const now = new Date().toISOString();
+  const appScheduledPlatform = target.platform === "instagram" || target.platform === "tiktok";
   if (cronAuthorized && (
+    !appScheduledPlatform ||
     target.status !== "scheduled" ||
     !target.scheduled_at ||
     target.scheduled_at > now
@@ -385,21 +393,25 @@ export async function POST(
     .from("publish_targets")
     .update({
       status: "uploading",
-      scheduled_at: null,
       error: null,
       updated_at: now,
     })
     .eq("id", targetId);
-  const { data: claimed, error: claimError } = cronAuthorized
-    ? await claimQuery
+  let claimResult;
+  if (cronAuthorized) {
+    claimResult = await claimQuery
       .eq("status", "scheduled")
       .lte("scheduled_at", now)
+      .in("platform", ["instagram", "tiktok"])
       .select("id")
-      .maybeSingle()
-    : await claimQuery
+      .maybeSingle();
+  } else {
+    claimResult = await claimQuery
       .in("status", ["waiting", "failed"])
       .select("id")
       .maybeSingle();
+  }
+  const { data: claimed, error: claimError } = claimResult;
   if (claimError) {
     return NextResponse.json({ error: "Could not start this publish target." }, { status: 503 });
   }

@@ -79,20 +79,23 @@ export async function refreshPublishJobStatus(
 ) {
   const { data: targets, error: targetsError } = await supabase
     .from("publish_targets")
-    .select("status")
+    .select("platform,status")
     .eq("job_id", jobId);
   if (targetsError) throw new Error(`Could not refresh publish job status. (${targetsError.message})`);
   if (!targets || targets.length === 0) return;
 
-  const statuses = targets.map((target) => target.status as string);
-  const successful = (status: string) => status === "published" || status === "published_privately";
-  const allPublished = statuses.every(successful);
-  const allTerminal = statuses.every((status) => successful(status) || status === "failed");
-  const nextStatus = allPublished
+  const isSuccessful = (target: { platform: string; status: string }) =>
+    target.status === "published" ||
+    target.status === "published_privately" ||
+    (target.status === "scheduled" &&
+      (target.platform === "youtube" || target.platform === "facebook"));
+  const allSettled = targets.every(isSuccessful);
+  const allTerminal = targets.every((target) => isSuccessful(target) || target.status === "failed");
+  const nextStatus = allSettled
     ? "completed"
     : allTerminal
-      ? statuses.some(successful) ? "partial" : "failed"
-      : statuses.some((status) => status === "uploading" || status === "processing")
+      ? targets.some(isSuccessful) ? "partial" : "failed"
+      : targets.some((target) => target.status === "uploading" || target.status === "processing")
         ? "running"
         : "waiting";
 
@@ -102,5 +105,5 @@ export async function refreshPublishJobStatus(
     .eq("id", jobId);
   if (updateError) throw new Error(`Could not save publish job status. (${updateError.message})`);
 
-  if (allPublished) await cleanupJobMedia(supabase, jobId);
+  if (allSettled) await cleanupJobMedia(supabase, jobId);
 }
