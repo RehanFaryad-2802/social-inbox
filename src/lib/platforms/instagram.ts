@@ -94,6 +94,41 @@ export async function hasInstagramProfessionalAccount(context: AccountContext): 
   );
 }
 
+export async function fetchInstagramAccountAnalytics(context: AccountContext) {
+  const pages = await graphGet(
+    "me/accounts?fields=id,instagram_business_account{id,username,followers_count}",
+    context.accessToken,
+  );
+  if (!Array.isArray(pages.data)) {
+    throw new MetaGraphApiError("Instagram returned an invalid Pages response.", 502, null);
+  }
+  const accounts = pages.data.flatMap(
+    (page: { instagram_business_account?: { id?: unknown; username?: unknown; followers_count?: unknown } }) =>
+      page.instagram_business_account?.id
+        ? [page.instagram_business_account]
+        : [],
+  );
+  if (accounts.length === 0) throw new InstagramPageRequiredError();
+  const followerCounts = accounts
+    .map((account: { followers_count?: unknown }) => readCount(account.followers_count))
+    .filter((count: number | null): count is number => count !== null);
+  return {
+    accountName: accounts.map((account: { username?: unknown }) =>
+      typeof account.username === "string" ? `@${account.username}` : "",
+    ).filter(Boolean).join(", ") || "Instagram",
+    audienceCount: followerCounts.length
+      ? followerCounts.reduce((total: number, count: number) => total + count, 0)
+      : null,
+    audienceLabel: "Followers" as const,
+  };
+}
+
+function readCount(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
+
 async function graphPost(path: string, accessToken: string, body: Record<string, unknown>) {
   const response = await fetch(`https://graph.facebook.com/${graphVersion}/${path}`, {
     method: "POST",

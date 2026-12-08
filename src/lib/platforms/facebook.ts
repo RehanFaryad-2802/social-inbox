@@ -100,6 +100,36 @@ export async function listFacebookPages(context: AccountContext) {
   );
 }
 
+export async function fetchFacebookAccountAnalytics(context: AccountContext) {
+  const pages = await graphGet(
+    "me/accounts?fields=id,name,followers_count",
+    context.accessToken,
+  );
+  if (!Array.isArray(pages.data)) {
+    throw new MetaGraphApiError("Facebook returned an invalid Pages response.", 502, null);
+  }
+  const validPages = pages.data.filter((page: { id?: unknown }) => typeof page.id === "string");
+  if (validPages.length === 0) throw new FacebookNoPageError();
+  const followerCounts = validPages
+    .map((page: { followers_count?: unknown }) => readCount(page.followers_count))
+    .filter((count: number | null): count is number => count !== null);
+  return {
+    accountName: validPages.map((page: { name?: unknown }) =>
+      typeof page.name === "string" ? page.name : "",
+    ).filter(Boolean).join(", ") || "Facebook Page",
+    audienceCount: followerCounts.length
+      ? followerCounts.reduce((total: number, count: number) => total + count, 0)
+      : null,
+    audienceLabel: "Followers" as const,
+  };
+}
+
+function readCount(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
+
 async function graphPost(path: string, accessToken: string, body: Record<string, unknown>) {
   const response = await fetch(`https://graph.facebook.com/${graphVersion}/${path}`, {
     method: "POST",

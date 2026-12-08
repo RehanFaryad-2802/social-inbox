@@ -205,7 +205,7 @@ export const youtube: PlatformAdapter = {
         publishedAt?: string;
         thumbnails?: Record<string, { url?: string }>;
       };
-      statistics?: { likeCount?: string; commentCount?: string };
+      statistics?: { likeCount?: string; commentCount?: string; viewCount?: string };
     };
     const videoItems = (videos.items ?? []) as VideoDetails[];
     const videosById = new Map(
@@ -218,6 +218,7 @@ export const youtube: PlatformAdapter = {
       const thumbnails = snippet?.thumbnails ?? {};
       const likeCount = Number(video?.statistics?.likeCount);
       const commentCount = Number(video?.statistics?.commentCount);
+      const viewCount = Number(video?.statistics?.viewCount);
       return {
         id: videoId,
         platform: "youtube" as const,
@@ -233,6 +234,7 @@ export const youtube: PlatformAdapter = {
           thumbnails.default?.url,
         likeCount: Number.isFinite(likeCount) ? likeCount : undefined,
         commentCount: Number.isFinite(commentCount) ? commentCount : undefined,
+        viewCount: Number.isFinite(viewCount) ? viewCount : undefined,
       };
     });
     return { posts, nextCursor: playlist.nextPageToken };
@@ -297,3 +299,27 @@ export const youtube: PlatformAdapter = {
     }
   },
 };
+
+export async function fetchYoutubeAccountAnalytics(context: AccountContext) {
+  const result = await youtubeGet("channels?part=snippet,statistics&mine=true", context);
+  const channel = result.items?.[0];
+  if (!channel) throw new Error("YouTube did not return a channel for this account.");
+
+  const statistics = channel.statistics ?? {};
+  return {
+    accountName: typeof channel.snippet?.title === "string" ? channel.snippet.title : "YouTube",
+    audienceCount:
+      statistics.hiddenSubscriberCount === true
+        ? null
+        : readCount(statistics.subscriberCount),
+    audienceLabel: "Subscribers" as const,
+    lifetimeViews: readCount(statistics.viewCount),
+    publishedContentCount: readCount(statistics.videoCount),
+  };
+}
+
+function readCount(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}

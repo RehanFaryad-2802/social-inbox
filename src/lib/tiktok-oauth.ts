@@ -35,7 +35,7 @@ type ValidTikTokToken = {
 
 const stateCookie = "social-inbox-connect-tiktok";
 const verifierCookie = "social-inbox-connect-tiktok-pkce";
-const requestedScopes = "user.info.basic,video.list,video.publish";
+const requestedScopes = "user.info.basic,user.info.stats,video.list,video.publish";
 
 function parseTikTokScopes(scopes: string | undefined) {
   return scopes?.split(/[,\s]+/).map((scope) => scope.trim()).filter(Boolean) ?? [];

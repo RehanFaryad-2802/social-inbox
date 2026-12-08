@@ -24,7 +24,7 @@ Connect each platform again after adding permissions so the app receives the new
 
 - **Meta / Facebook and Instagram:** Add `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `instagram_basic`, and `instagram_content_publish` to the Meta app. The Facebook account must have a Page task that permits creating content, and the Instagram account must be Professional and linked to that Page. In Development mode, add the Facebook account as an app administrator, developer, or tester and give it access to the test Page and Instagram account. Request Advanced Access and complete Meta App Review before enabling these permissions for people outside the app roles.
 - **Google / YouTube:** Enable the YouTube Data API v3 and request the `youtube.upload` scope. For an External OAuth consent screen in Testing, add each Google account that will connect as a test user. Move the consent screen to production and complete any Google verification required for the audience before general access.
-- **TikTok:** Enable Login Kit and the `user.info.basic` and `video.publish` scopes. Add each account that will connect as an app tester while the app is in Development mode. Verify the production HTTPS domain or URL prefix used by `NEXTAUTH_URL` in the TikTok Developer Portal; the media endpoint must be publicly reachable by TikTok. Direct Post requires TikTok app audit for public visibility. Until audited, TikTok may require the post to be private; the app reports that outcome as **Published privately** and never presents it as public.
+- **TikTok:** Enable Login Kit and the `user.info.basic`, `user.info.stats`, and `video.publish` scopes. `user.info.stats` is used for follower and account-like totals on Analytics. Add each account that will connect as an app tester while the app is in Development mode. Verify the production HTTPS domain or URL prefix used by `NEXTAUTH_URL` in the TikTok Developer Portal; the media endpoint must be publicly reachable by TikTok. Direct Post requires TikTok app audit for public visibility. Until audited, TikTok may require the post to be private; the app reports that outcome as **Published privately** and never presents it as public.
 
 The TikTok creator settings are loaded from `creator_info/query` when the Create page opens; privacy choices and the video-duration limit therefore reflect the connected account. TikTok requires explicit posting consent for every post. The post form sends media directly to the private Supabase bucket, then platforms fetch it from the temporary first-party media URL. Media is retained until publishing finishes or its expiry (scheduled time plus 24 hours); expired uploads are swept by the daily Vercel cleanup cron, and temporary URL tokens expire after one hour.
 
@@ -63,13 +63,17 @@ Inbox notifications are stored in Supabase. Apply `supabase/migrations/202612050
 
 ## TikTok connection setup
 
-Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic`, `video.list`, and `video.publish` scopes in the TikTok developer portal, and register these static redirect URIs:
+Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic`, `user.info.stats`, `video.list`, and `video.publish` scopes in the TikTok developer portal, and register these static redirect URIs:
 
 ```text
 https://social-inbox-ashen.vercel.app/api/connect/tiktok/callback
 ```
 
 TikTok requires HTTPS redirect URIs, so local development needs an HTTPS tunnel; set `NEXTAUTH_URL` to that tunnel and register the matching callback URI. Apply the `2026120501_tiktok_platform.sql` migration before connecting TikTok. TikTok video posts are supported; comments and direct messages are not.
+
+## Analytics
+
+The Analytics page combines follower/subscriber totals from connected accounts with engagement counts from the latest cached posts. YouTube and TikTok provide per-post view counts through their current integrations. Facebook and Instagram currently provide follower and engagement counts; retrieving their post view/reach insights requires additional Meta Insights permissions and app review. Audience totals across platforms may include people who follow more than one account, and post totals are limited to the most recently cached items rather than a complete lifetime report.
 
 ## Optional AI reply suggestions
 

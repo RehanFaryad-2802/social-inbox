@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import {
   CircleHelp,
+  BarChart3,
   CreditCard,
   FilePlus2,
   Info,
@@ -33,6 +34,7 @@ const tabs = [
 
 const accountLinks = [
   { href: "/create", label: "Create post", icon: FilePlus2 },
+  { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/profile", label: "Profile", icon: UserRound },
   { href: "/pricing", label: "Plans", icon: CreditCard },
   { href: "/settings", label: "Settings", icon: Settings },

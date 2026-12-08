@@ -1,4 +1,5 @@
 import type {
+  AccountContext,
   InboxMessage,
   PlatformAdapter,
   SocialPost,
@@ -142,3 +143,48 @@ export const tiktok: PlatformAdapter = {
     throw new Error("TikTok messaging is not available.");
   },
 };
+
+export async function fetchTikTokAccountAnalytics(context: AccountContext) {
+  if (!context.scopes.includes("user.info.stats")) {
+    throw new Error("Reconnect TikTok and grant user.info.stats to view follower totals.");
+  }
+  const accessToken = await getTikTokAccessToken(context);
+  const url = new URL("https://open.tiktokapis.com/v2/user/info/");
+  url.searchParams.set(
+    "fields",
+    "open_id,display_name,follower_count,following_count,likes_count,video_count",
+  );
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  let result: {
+    data?: { user?: Record<string, unknown> };
+    error?: { code?: string; message?: string };
+  };
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`TikTok account analytics returned invalid JSON (HTTP ${response.status}).`);
+  }
+  if (!response.ok || (result.error?.code && result.error.code !== "ok")) {
+    throw new Error(
+      result.error?.message || `TikTok account analytics failed (HTTP ${response.status}).`,
+    );
+  }
+  const user = result.data?.user;
+  if (!user) throw new Error("TikTok did not return account statistics.");
+  return {
+    accountName: typeof user.display_name === "string" ? user.display_name : "TikTok",
+    audienceCount: readCount(user.follower_count),
+    audienceLabel: "Followers" as const,
+    lifetimeLikes: readCount(user.likes_count),
+    publishedContentCount: readCount(user.video_count),
+  };
+}
+
+function readCount(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
