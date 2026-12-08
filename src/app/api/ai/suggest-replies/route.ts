@@ -16,6 +16,7 @@ import {
   type AiMessageRole,
   type AiReplyResult,
 } from "@/lib/ai-replies";
+import { consumeAiDailyLimit } from "@/lib/ai-daily-limit";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { PlatformName } from "@/lib/platforms/types";
 
@@ -207,13 +208,13 @@ function providerErrorResponse(error: AiProviderError, startedAt: number) {
       "AI_PROVIDER must be gemini or anthropic.",
     );
   }
-  if (error.code === "free_limit") {
+  if (error.code === "provider_busy") {
     return errorResponse(
       error.code,
       startedAt,
-      429,
-      "The AI provider's quota is temporarily exhausted. Try again later.",
-      error.providerDetail || "Gemini returned a quota or rate-limit response after one retry.",
+      503,
+      "The AI is busy right now. Please try again in a minute.",
+      error.providerDetail || "The provider remained unavailable after retries.",
     );
   }
   if (error.code === "bad_response") {
@@ -423,6 +424,27 @@ export async function POST(request: Request) {
           503,
           "AI reply suggestions are temporarily unavailable.",
           "The provider configuration could not be read.",
+        );
+      }
+      let dailyUsage: Awaited<ReturnType<typeof consumeAiDailyLimit>>;
+      try {
+        dailyUsage = await consumeAiDailyLimit(userId);
+      } catch (error) {
+        return errorResponse(
+          "daily_limit_unavailable",
+          startedAt,
+          503,
+          "AI reply suggestions are temporarily unavailable.",
+          error instanceof Error ? error.message : "The daily AI limit could not be checked.",
+        );
+      }
+      if (!dailyUsage.allowed) {
+        return errorResponse(
+          "daily_limit_reached",
+          startedAt,
+          429,
+          `You've reached your daily AI suggestion limit of ${dailyUsage.limit}. Try again after midnight UTC.`,
+          `AI_DAILY_LIMIT=${dailyUsage.limit}; this daily limit is shared by reply and post suggestions.`,
         );
       }
       const providerResult = await requestAiSuggestions(

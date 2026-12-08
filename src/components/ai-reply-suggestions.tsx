@@ -173,7 +173,7 @@ export default function AiReplySuggestions({
     if (!storageAvailable) {
       setError({
         message: "AI suggestions are unavailable until account settings storage is configured.",
-        details: "Apply supabase/migrations/2026120602_ai_reply_suggestions.sql and supabase/ai_style.sql, then try again.",
+        details: "Apply supabase/migrations/2026120602_ai_reply_suggestions.sql, supabase/migrations/2026120802_ai_daily_limit.sql, and supabase/ai_style.sql, then try again.",
       });
       return;
     }

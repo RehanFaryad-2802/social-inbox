@@ -7,6 +7,7 @@ import {
   requestAiPostInfo,
   sanitizeAiReplyStyle,
 } from "@/lib/ai-replies";
+import { consumeAiDailyLimit } from "@/lib/ai-daily-limit";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { createPlatforms, type CreateMediaType, type CreatePlatform } from "@/lib/upload/platforms";
 
@@ -135,6 +136,23 @@ export async function POST(request: Request) {
 
   try {
     const providerConfig = getAiProviderConfig();
+    let dailyUsage: Awaited<ReturnType<typeof consumeAiDailyLimit>>;
+    try {
+      dailyUsage = await consumeAiDailyLimit(session.user.id);
+    } catch (error) {
+      return errorResponse(
+        503,
+        "AI suggestions are temporarily unavailable.",
+        error instanceof Error ? error.message : "The daily AI limit could not be checked.",
+      );
+    }
+    if (!dailyUsage.allowed) {
+      return errorResponse(
+        429,
+        `You've reached your daily AI suggestion limit of ${dailyUsage.limit}. Try again after midnight UTC.`,
+        `AI_DAILY_LIMIT=${dailyUsage.limit}; this daily limit is shared by reply and post suggestions.`,
+      );
+    }
     const result = await requestAiPostInfo(
       providerConfig,
       {
@@ -190,18 +208,18 @@ export async function POST(request: Request) {
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof AiProviderError) {
-      const providerLimited = error.code === "free_limit";
-      const status = error.code === "missing_key" || error.code === "invalid_provider"
+      const providerBusy = error.code === "provider_busy";
+      const status = providerBusy
         ? 503
-        : providerLimited
-          ? 429
+        : error.code === "missing_key" || error.code === "invalid_provider"
+          ? 503
           : error.code === "provider_timeout"
             ? 504
             : 502;
       return errorResponse(
         status,
-        providerLimited
-          ? "The AI provider's quota is temporarily exhausted. Try again later."
+        providerBusy
+          ? "The AI is busy right now. Please try again in a minute."
           : error.code === "provider_failed"
             ? "The AI provider rejected the request. Check Details."
           : "The AI draft could not be created. Please try again.",

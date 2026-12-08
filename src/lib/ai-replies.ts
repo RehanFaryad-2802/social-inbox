@@ -23,12 +23,13 @@ export type AiProviderConfig = {
   provider: AiProvider;
   apiKey: string;
   model: string;
+  fallbackModel?: string;
 };
 
 export class AiProviderError extends Error {
   constructor(
     readonly code: "missing_key" | "invalid_provider" | "provider_failed" |
-      "provider_timeout" | "free_limit" | "bad_response",
+      "provider_timeout" | "provider_busy" | "bad_response",
     readonly providerDetail?: string,
   ) {
     super(code);
@@ -55,10 +56,13 @@ export function getAiProviderConfig(): AiProviderConfig {
   const defaultModel = providerValue === "gemini"
     ? defaultGeminiModel
     : defaultAnthropicModel;
+  const model = process.env.AI_MODEL?.trim() || defaultModel;
+  const fallbackModel = process.env.AI_FALLBACK_MODEL?.trim();
   return {
     provider: providerValue,
     apiKey,
-    model: process.env.AI_MODEL?.trim() || defaultModel,
+    model,
+    ...(fallbackModel && fallbackModel !== model ? { fallbackModel } : {}),
   };
 }
 
@@ -313,12 +317,6 @@ function providerFailureDetail(
   return `${providerName} returned HTTP ${response.status}${providerCode ? ` (${providerCode})` : ""}${message ? `: ${message}` : "."}`;
 }
 
-function isQuotaFailure(status: number, payload: ProviderPayload) {
-  if (status === 429) return true;
-  if (!payload) return false;
-  return /quota|resource_exhausted|rate.?limit/i.test(JSON.stringify(payload));
-}
-
 function geminiText(payload: ProviderPayload) {
   const candidates = payload?.candidates;
   const first = Array.isArray(candidates) ? candidates[0] : null;
@@ -354,7 +352,7 @@ function anthropicText(payload: ProviderPayload) {
   };
 }
 
-async function requestProviderText(
+async function requestProviderTextOnce(
   config: AiProviderConfig,
   system: string,
   userContent: string,
@@ -362,63 +360,50 @@ async function requestProviderText(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    let response: Response | null = null;
-    let payload: ProviderPayload;
-    for (let attempt = 0; ; attempt += 1) {
-      response = config.provider === "gemini"
-        ? await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-goog-api-key": config.apiKey,
-              },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: system }] },
-                contents: [{ role: "user", parts: [{ text: userContent }] }],
-                generationConfig: {
-                  responseMimeType: "application/json",
-                  temperature: 0.6,
-                  maxOutputTokens: 1024,
-                },
-              }),
-              cache: "no-store",
-              signal: controller.signal,
-            },
-          )
-        : await fetch("https://api.anthropic.com/v1/messages", {
+    const response = config.provider === "gemini"
+      ? await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,
+          {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              "x-api-key": config.apiKey,
-              "anthropic-version": "2023-06-01",
+              "x-goog-api-key": config.apiKey,
             },
             body: JSON.stringify({
-              model: config.model,
-              max_tokens: 1024,
-              system,
-              messages: [{ role: "user", content: userContent }],
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [{ role: "user", parts: [{ text: userContent }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.6,
+                maxOutputTokens: 1024,
+              },
             }),
             cache: "no-store",
             signal: controller.signal,
-          });
-      payload = await readProviderPayload(response);
-      if (response.ok || !isQuotaFailure(response.status, payload)) break;
-      if (attempt > 0) {
-        throw new AiProviderError(
-          config.provider === "gemini" ? "free_limit" : "provider_failed",
-          providerFailureDetail(response, payload, config),
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    }
-
-    if (!response) throw new AiProviderError("provider_failed", "The provider returned no response.");
+          },
+        )
+      : await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": config.apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: config.model,
+            max_tokens: 1024,
+            system,
+            messages: [{ role: "user", content: userContent }],
+          }),
+          cache: "no-store",
+          signal: controller.signal,
+        });
+    const payload = await readProviderPayload(response);
     if (!response.ok) {
+      const details = providerFailureDetail(response, payload, config);
       throw new AiProviderError(
-        "provider_failed",
-        providerFailureDetail(response, payload, config),
+        response.status === 429 || response.status === 503 ? "provider_busy" : "provider_failed",
+        details,
       );
     }
     if (!payload) throw new AiProviderError("bad_response");
@@ -440,6 +425,57 @@ async function requestProviderText(
     );
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+function isTransientProviderError(error: unknown): error is AiProviderError {
+  return error instanceof AiProviderError &&
+    (error.code === "provider_busy" || error.code === "provider_timeout");
+}
+
+async function waitBeforeRetry(baseDelayMs: number) {
+  const jitter = baseDelayMs * (Math.random() * 0.4 - 0.2);
+  await new Promise((resolve) => setTimeout(resolve, Math.round(baseDelayMs + jitter)));
+}
+
+async function requestProviderText(
+  config: AiProviderConfig,
+  system: string,
+  userContent: string,
+): Promise<{ text: string; blocked: boolean }> {
+  const delays = [1_000, 3_000];
+  let lastTransientError: AiProviderError | undefined;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      return await requestProviderTextOnce(config, system, userContent);
+    } catch (error) {
+      if (!isTransientProviderError(error)) throw error;
+      lastTransientError = error;
+      if (attempt < delays.length) await waitBeforeRetry(delays[attempt]!);
+    }
+  }
+
+  if (!lastTransientError) {
+    throw new AiProviderError("provider_busy", "The AI provider remained unavailable.");
+  }
+  if (!config.fallbackModel) {
+    throw new AiProviderError("provider_busy", lastTransientError.providerDetail);
+  }
+
+  try {
+    return await requestProviderTextOnce({
+      ...config,
+      model: config.fallbackModel,
+      fallbackModel: undefined,
+    }, system, userContent);
+  } catch (error) {
+    if (!isTransientProviderError(error) && !(error instanceof AiProviderError)) throw error;
+    throw new AiProviderError(
+      "provider_busy",
+      error instanceof AiProviderError
+        ? error.providerDetail || lastTransientError.providerDetail
+        : lastTransientError.providerDetail,
+    );
   }
 }
 

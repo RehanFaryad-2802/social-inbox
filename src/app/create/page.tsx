@@ -483,6 +483,8 @@ export default function CreatePostPage() {
   const [aiTarget, setAiTarget] = useState<CreatePlatform>("youtube");
   const [aiBusy, setAiBusy] = useState("");
   const [aiError, setAiError] = useState("");
+  const [aiErrorDetails, setAiErrorDetails] = useState("");
+  const [aiErrorDetailsOpen, setAiErrorDetailsOpen] = useState(false);
   const [undoForm, setUndoForm] = useState<CreateForm | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [settingsPlatform, setSettingsPlatform] = useState<CreatePlatform | null>(null);
@@ -1049,6 +1051,8 @@ export default function CreatePostPage() {
     setPreviewPlatform(null);
     setAiTarget("youtube");
     setAiError("");
+    setAiErrorDetails("");
+    setAiErrorDetailsOpen(false);
     setUndoForm(null);
     setMediaError("");
     setConfirmOpen(false);
@@ -1086,6 +1090,8 @@ export default function CreatePostPage() {
   async function requestSuggestion(targetPlatform: CreatePlatform, action: string) {
     setAiBusy(action);
     setAiError("");
+    setAiErrorDetails("");
+    setAiErrorDetailsOpen(false);
     try {
       const response = await fetch("/api/ai/suggest-post-info", {
         method: "POST",
@@ -1108,7 +1114,9 @@ export default function CreatePostPage() {
         error?: { message?: string; details?: string };
       };
       if (!response.ok) {
-        throw new Error([result.error?.message, result.error?.details].filter(Boolean).join(" "));
+        setAiError(result.error?.message || "Could not create an AI draft.");
+        setAiErrorDetails(result.error?.details || "");
+        return;
       }
       if (typeof result.title !== "string" || typeof result.description !== "string" || !Array.isArray(result.tags)) {
         throw new Error("The AI returned an invalid post draft.");
@@ -1135,6 +1143,7 @@ export default function CreatePostPage() {
       }
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "Could not create an AI draft.");
+      setAiErrorDetails("");
     } finally {
       setAiBusy("");
     }
@@ -2145,7 +2154,26 @@ export default function CreatePostPage() {
                   AI draft applied. <button type="button" onClick={() => { setForm(undoForm); setUndoForm(null); }} className="font-semibold underline underline-offset-2">Undo</button>
                 </p>
               )}
-              {aiError && <p role="alert" className="break-words text-xs text-rose-700 dark:text-rose-300">{aiError}</p>}
+              {aiError && (
+                <div role="alert" className="break-words text-xs text-rose-700 dark:text-rose-300">
+                  <p>{aiError}</p>
+                  {aiErrorDetails && (
+                    <>
+                      <button
+                        type="button"
+                        aria-expanded={aiErrorDetailsOpen}
+                        onClick={() => setAiErrorDetailsOpen((current) => !current)}
+                        className="mt-1 font-semibold underline underline-offset-2"
+                      >
+                        Details
+                      </button>
+                      {aiErrorDetailsOpen && (
+                        <p className="mt-1 text-[var(--muted)]">{aiErrorDetails}</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </section>
 
             <section className="app-card p-4 sm:p-5" aria-labelledby="platforms-heading">
