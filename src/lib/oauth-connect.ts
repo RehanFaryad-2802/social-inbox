@@ -20,6 +20,7 @@ type OAuthState = {
   expiresAt: number;
 };
 
+const googleAccountErrorMessage = "This Google account can't use this service. Try your personal Gmail account.";
 const stateCookieName = (provider: Provider) => `social-inbox-connect-${provider}`;
 
 function getSecret() {
@@ -152,13 +153,18 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
       }
       return NextResponse.json({ error: "Google OAuth credentials are missing." }, { status: 503 });
     }
-    authorizationUrl.searchParams.set(
-      "scope",
-      "openid email profile https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/gmail.modify",
-    );
+    const scopes = connectedPlatform === "gmail"
+      ? ["openid", "email", "https://www.googleapis.com/auth/gmail.modify"]
+      : [
+          "openid",
+          "email",
+          "profile",
+          "https://www.googleapis.com/auth/youtube.force-ssl",
+          "https://www.googleapis.com/auth/youtube.upload",
+        ];
+    authorizationUrl.searchParams.set("scope", scopes.join(" "));
     authorizationUrl.searchParams.set("access_type", "offline");
     authorizationUrl.searchParams.set("prompt", "consent");
-    authorizationUrl.searchParams.set("include_granted_scopes", "true");
   } else {
     if (!process.env.FACEBOOK_APP_ID || !process.env.FACEBOOK_APP_SECRET) {
       return NextResponse.json({ error: "Facebook OAuth credentials are missing." }, { status: 503 });
@@ -361,9 +367,10 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
     return response;
   };
   const callbackError = (message: string, status: number) => {
-    if (state?.connectedPlatform === "gmail") {
+    if (provider === "google") {
       const profileUrl = new URL("/profile", baseUrl);
-      profileUrl.searchParams.set("connectionError", safeErrorMessage(message));
+      profileUrl.searchParams.set("connectionError", googleAccountErrorMessage);
+      profileUrl.searchParams.set("connectionErrorDetails", safeErrorMessage(message));
       return clearCookie(NextResponse.redirect(profileUrl));
     }
     return clearCookie(NextResponse.json({ error: message }, { status }));
@@ -401,9 +408,13 @@ export async function completeOAuthConnection(request: NextRequest, provider: Pr
         request.nextUrl.searchParams.get("error_description") || providerError,
       ),
     });
+    const providerErrorDetails = [
+      providerError,
+      request.nextUrl.searchParams.get("error_description"),
+    ].filter(Boolean).join(": ");
     return callbackError(
       safeErrorMessage(
-        request.nextUrl.searchParams.get("error_description") || "The provider denied access.",
+        providerErrorDetails || "The provider denied access.",
       ),
       400,
     );

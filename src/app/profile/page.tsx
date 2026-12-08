@@ -55,11 +55,12 @@ const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok",
 function ConnectionCallbackError() {
   const searchParams = useSearchParams();
   const message = searchParams.get("connectionError");
+  const details = searchParams.get("connectionErrorDetails");
   if (!message) return null;
   return (
     <div role="alert" className="status-banner status-banner-error rounded-lg px-3 py-2 text-sm">
-      <p>Could not connect the account. Please try again.</p>
-      <ErrorDetails message={message} />
+      <p>{message}</p>
+      {details && <ErrorDetails message={details} />}
     </div>
   );
 }
