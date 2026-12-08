@@ -152,7 +152,7 @@ export async function publishYouTubeVideo(input: {
   mediaUrls: string[];
   existingVideoId?: string | null;
   onProcessing: () => Promise<void>;
-}) {
+}): Promise<{ externalId: string; externalUrl: string; message?: string; details?: string }> {
   const videoIndex = input.media.findIndex((file) => file.role === "media" && file.type === "video");
   if (videoIndex < 0) {
     throw new PublishingError("Choose a video to publish to YouTube.", "No video file was attached to this job.");
@@ -214,12 +214,28 @@ export async function publishYouTubeVideo(input: {
   await input.onProcessing();
   const thumbnailIndex = input.media.findIndex((file) => file.role === "thumbnail");
   const thumbnail = input.media[thumbnailIndex];
+  let thumbnailWarning: { message: string; details: string } | undefined;
   if (thumbnail && input.mediaUrls[thumbnailIndex]) {
-    await setThumbnail(accessToken, videoId, thumbnail, input.mediaUrls[thumbnailIndex] as string);
+    try {
+      await setThumbnail(accessToken, videoId, thumbnail, input.mediaUrls[thumbnailIndex] as string);
+    } catch (error) {
+      thumbnailWarning = {
+        message: "Video published, but YouTube rejected the custom thumbnail. Check your channel's thumbnail eligibility in YouTube Studio, or set it there after publishing.",
+        details: error instanceof PublishingError
+          ? error.details
+          : error instanceof Error
+            ? error.message
+            : "YouTube did not accept the custom thumbnail.",
+      };
+    }
   }
   if (input.settings.playlist) {
     await addToPlaylist(accessToken, input.settings.playlist, videoId);
   }
 
-  return { externalId: videoId, externalUrl: externalUrl(videoId) };
+  return {
+    externalId: videoId,
+    externalUrl: externalUrl(videoId),
+    ...thumbnailWarning,
+  };
 }

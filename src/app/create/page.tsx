@@ -2361,6 +2361,29 @@ export default function CreatePostPage() {
                             {result.message || "Published privately. Saved as Only me."}
                           </p>
                         )}
+                        {result.status === "published" && result.message && (
+                          <div className="mt-2 space-y-1 text-xs text-amber-700 dark:text-amber-300">
+                            <p>{result.message}</p>
+                            {result.error && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-expanded={detailsOpen[platform] === true}
+                                  onClick={() => setDetailsOpen((current) => ({
+                                    ...current,
+                                    [platform]: !current[platform],
+                                  }))}
+                                  className="font-semibold underline underline-offset-2"
+                                >
+                                  Details
+                                </button>
+                                {detailsOpen[platform] && (
+                                  <p className="break-words text-[var(--muted)]">{result.error}</p>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
                         {jobDryRun === false &&
                           (result.status === "published" || result.status === "published_privately") && (
                             <div className="mt-3 rounded-lg bg-[var(--surface-muted)] p-3">

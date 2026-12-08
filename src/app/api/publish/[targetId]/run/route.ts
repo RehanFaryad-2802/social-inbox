@@ -174,6 +174,7 @@ async function executeTarget(targetId: string, userId: string) {
         externalUrl: string | null;
         status?: "published" | "published_privately";
         message?: string;
+        details?: string;
       };
       if (activeTarget.platform === "youtube") {
         result = await publishYouTubeVideo({
@@ -265,7 +266,11 @@ async function executeTarget(targetId: string, userId: string) {
         external_id: result.externalId,
         external_url: result.externalUrl,
         error: result.message
-          ? JSON.stringify({ message: result.message, details: "", reconnect: false })
+          ? JSON.stringify({
+            message: result.message,
+            details: sanitizePublishingDetails(result.details ?? "", secrets),
+            reconnect: false,
+          })
           : null,
       });
       published = true;
