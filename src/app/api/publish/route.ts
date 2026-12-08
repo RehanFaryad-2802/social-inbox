@@ -11,6 +11,8 @@ import { createPlatforms, type CreatePlatform } from "@/lib/upload/platforms";
 const platforms: CreatePlatform[] = ["youtube", "facebook", "instagram", "tiktok"];
 const googleUploadScope = "https://www.googleapis.com/auth/youtube.upload";
 const facebookPublishScopes = ["pages_manage_posts", "pages_read_engagement"];
+const instagramPublishScopes = ["instagram_basic", "instagram_content_publish", "pages_read_engagement"];
+const tiktokPublishScope = "video.publish";
 
 type UploadMetadata = {
   path: string;
@@ -173,6 +175,99 @@ function validateFacebookSettings(settings: Record<string, unknown>, media: Publ
   return "";
 }
 
+function validateInstagramSettings(settings: Record<string, unknown>, media: PublishMediaFile[]) {
+  const caption = settings.caption;
+  const altText = settings.altText;
+  if (
+    typeof caption !== "string" ||
+    caption.length > (createPlatforms.instagram.limits.caption ?? 0) ||
+    typeof altText !== "string" ||
+    altText.length > (createPlatforms.instagram.limits.altText ?? 0) ||
+    !["", "opening", "middle", "last"].includes(String(settings.coverFrame))
+  ) {
+    return "Review the Instagram caption, cover frame, and alt text.";
+  }
+  const hashtags = caption.match(/#[\p{L}\p{N}_]+/gu) ?? [];
+  if (hashtags.length > (createPlatforms.instagram.limits.hashtags ?? 0)) {
+    return "Instagram allows up to 30 hashtags.";
+  }
+  const sourceMedia = media.filter((item) => item.role === "media");
+  const videos = sourceMedia.filter((item) => item.type === "video");
+  const photos = sourceMedia.filter((item) => item.type === "image");
+  if (videos.length === 1 && sourceMedia.length === 1) {
+    const video = videos[0]!;
+    if (
+      video.size > (createPlatforms.instagram.limits.videoBytes ?? 0) ||
+      video.duration === null ||
+      video.duration < (createPlatforms.instagram.limits.minimumVideoSeconds ?? 0) ||
+      video.duration > (createPlatforms.instagram.limits.maximumVideoSeconds ?? 0)
+    ) return "Instagram Reels must be 3 seconds to 15 minutes long and no larger than 300 MB.";
+    return "";
+  }
+  if (
+    photos.length === 0 ||
+    photos.length !== sourceMedia.length ||
+    photos.length > (createPlatforms.instagram.limits.photoCount ?? 0)
+  ) return "Instagram publishing requires one photo, a photo carousel, or one Reel.";
+  if (photos.some((photo) => {
+    const ratio = photo.width && photo.height ? photo.width / photo.height : null;
+    return photo.contentType !== "image/jpeg" ||
+      photo.size > (createPlatforms.instagram.limits.photoBytes ?? 0) ||
+      ratio === null ||
+      ratio < 0.8 ||
+      ratio > 1.91;
+  })) {
+    return "Instagram photos must be JPEG, 8 MB or smaller, and have a 4:5 to 1.91:1 aspect ratio.";
+  }
+  return "";
+}
+
+function validateTikTokSettings(settings: Record<string, unknown>, media: PublishMediaFile[]) {
+  const sourceMedia = media.filter((item) => item.role === "media");
+  const videos = sourceMedia.filter((item) => item.type === "video");
+  const photos = sourceMedia.filter((item) => item.type === "image");
+  const privacyLevel = settings.privacyLevel;
+  if (
+    typeof settings.caption !== "string" ||
+    settings.caption.length > (videos.length ? createPlatforms.tiktok.limits.caption ?? 0 : createPlatforms.tiktok.limits.photoDescription ?? 0) ||
+    typeof settings.photoTitle !== "string" ||
+    settings.photoTitle.length > (createPlatforms.tiktok.limits.photoTitle ?? 0) ||
+    !["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"].includes(String(privacyLevel)) ||
+    typeof settings.allowComments !== "boolean" ||
+    typeof settings.allowDuet !== "boolean" ||
+    typeof settings.allowStitch !== "boolean" ||
+    typeof settings.brandContent !== "boolean" ||
+    typeof settings.ownBrandContent !== "boolean" ||
+    settings.consent !== true
+  ) return "Review TikTok's caption, privacy, disclosure, and required consent.";
+
+  if (videos.length === 1 && sourceMedia.length === 1) {
+    const video = videos[0]!;
+    if (video.size > (createPlatforms.tiktok.limits.videoBytes ?? 0)) {
+      return "TikTok videos may not exceed 4 GB.";
+    }
+    if (!video.duration || !Number.isFinite(video.duration)) {
+      return "TikTok needs the video duration to validate this post.";
+    }
+    return "";
+  }
+  if (
+    photos.length === 0 ||
+    photos.length !== sourceMedia.length ||
+    photos.length > (createPlatforms.tiktok.limits.photoCount ?? 0)
+  ) return "TikTok photo posts require up to 35 photos or one video.";
+  if (photos.some((photo) => {
+    const longEdge = photo.width !== null && photo.height !== null
+      ? Math.max(photo.width, photo.height)
+      : null;
+    return !["image/jpeg", "image/webp"].includes(photo.contentType) ||
+      photo.size > (createPlatforms.tiktok.limits.photoBytes ?? 0) ||
+      longEdge === null ||
+      longEdge > (createPlatforms.tiktok.limits.imageMaxLongEdge ?? 0);
+  })) return "TikTok photos must be JPEG or WebP, 20 MB or smaller, and no larger than 1080p.";
+  return "";
+}
+
 export async function POST(request: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -208,12 +303,6 @@ export async function POST(request: Request) {
       }, { status: 503 });
     }
     const dryRun = userSettings?.publish_dry_run === true;
-    if (!dryRun && input.targets.some((target) => !["youtube", "facebook"].includes(target.platform))) {
-      return NextResponse.json({
-        error: "Real publishing is currently available for YouTube and Facebook Pages only. Enable Dry run to test other platforms.",
-      }, { status: 400 });
-    }
-
     const accountPlatforms = new Map<CreatePlatform, "google" | "facebook" | "instagram" | "tiktok">([
       ["youtube", "google"],
       ["facebook", "facebook"],
@@ -241,6 +330,19 @@ export async function POST(request: Request) {
         return NextResponse.json({
           error: "Reconnect Facebook to allow posting.",
           reconnectUrl: "/api/connect/facebook",
+        }, { status: 403 });
+      }
+      if (!dryRun && target.platform === "instagram" &&
+        instagramPublishScopes.some((scope) => !account.scopes.includes(scope))) {
+        return NextResponse.json({
+          error: "Reconnect Facebook to allow Instagram publishing.",
+          reconnectUrl: "/api/connect/facebook",
+        }, { status: 403 });
+      }
+      if (!dryRun && target.platform === "tiktok" && !account.scopes.includes(tiktokPublishScope)) {
+        return NextResponse.json({
+          error: "Reconnect TikTok and grant the video.publish permission.",
+          reconnectUrl: "/api/connect/tiktok",
         }, { status: 403 });
       }
     }
@@ -298,7 +400,9 @@ export async function POST(request: Request) {
         ? validateYoutubeSettings(target.settings, media)
         : target.platform === "facebook"
           ? validateFacebookSettings(target.settings, media)
-          : "";
+          : target.platform === "instagram"
+            ? validateInstagramSettings(target.settings, media)
+            : validateTikTokSettings(target.settings, media);
       if (validation) return NextResponse.json({ error: validation }, { status: 400 });
       if (!dryRun && target.platform === "youtube" && mediaType !== "video") {
         return NextResponse.json({ error: "YouTube publishing requires a video." }, { status: 400 });

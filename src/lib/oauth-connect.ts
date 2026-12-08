@@ -175,6 +175,7 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
         "pages_messaging",
         "business_management",
         "instagram_basic",
+        "instagram_content_publish",
         "instagram_manage_comments",
         "instagram_manage_messages",
       ].join(","),

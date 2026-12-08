@@ -147,7 +147,7 @@ export async function beginTikTokConnection(request: NextRequest) {
   authorizationUrl.search = new URLSearchParams({
     client_key: clientKey,
     response_type: "code",
-    scope: "user.info.basic,video.list",
+    scope: "user.info.basic,video.list,video.publish",
     redirect_uri: getCallbackUrl(baseUrl),
     state: nonce,
     code_challenge: challenge,

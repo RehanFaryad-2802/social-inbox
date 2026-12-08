@@ -85,12 +85,13 @@ export async function refreshPublishJobStatus(
   if (!targets || targets.length === 0) return;
 
   const statuses = targets.map((target) => target.status as string);
-  const allPublished = statuses.every((status) => status === "published");
-  const allTerminal = statuses.every((status) => status === "published" || status === "failed");
+  const successful = (status: string) => status === "published" || status === "published_privately";
+  const allPublished = statuses.every(successful);
+  const allTerminal = statuses.every((status) => successful(status) || status === "failed");
   const nextStatus = allPublished
     ? "completed"
     : allTerminal
-      ? statuses.some((status) => status === "published") ? "partial" : "failed"
+      ? statuses.some(successful) ? "partial" : "failed"
       : statuses.some((status) => status === "uploading" || status === "processing")
         ? "running"
         : "waiting";

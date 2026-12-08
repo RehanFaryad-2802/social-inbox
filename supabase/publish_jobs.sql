@@ -50,6 +50,12 @@ create table if not exists public.publish_targets (
   unique (job_id, platform)
 );
 
+alter table public.publish_targets
+  drop constraint if exists publish_targets_status_check;
+alter table public.publish_targets
+  add constraint publish_targets_status_check
+  check (status in ('waiting', 'uploading', 'processing', 'published', 'published_privately', 'failed'));
+
 create index if not exists publish_targets_job_status_idx
   on public.publish_targets (job_id, status);
 

@@ -8,6 +8,8 @@ import { markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { createJobMediaUrl, refreshPublishJobStatus, type PublishMediaFile } from "@/lib/publish-media";
 import { PublishingError, sanitizePublishingDetails } from "@/lib/publishing/errors";
 import { publishFacebookPage } from "@/lib/publishing/facebook";
+import { publishInstagramPost } from "@/lib/publishing/instagram";
+import { publishTikTokPost } from "@/lib/publishing/tiktok";
 import { publishYouTubeVideo } from "@/lib/publishing/youtube";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { CreatePlatform } from "@/lib/upload/platforms";
@@ -103,7 +105,9 @@ async function executeTarget(targetId: string, userId: string) {
         throw new PublishingError(
           activeTarget.platform === "youtube"
             ? "Reconnect Google to allow uploads."
-            : "Reconnect Facebook to allow posting.",
+            : activeTarget.platform === "tiktok"
+              ? "Reconnect TikTok to allow direct posting."
+              : "Reconnect Facebook to allow posting.",
           "The connected account could not be loaded.",
           true,
         );
@@ -120,10 +124,35 @@ async function executeTarget(targetId: string, userId: string) {
         ) {
           throw new PublishingError("Reconnect Facebook to allow posting.", "The required Page publishing permissions are missing.", true);
         }
-      } else {
+      } else if (activeTarget.platform === "instagram") {
+        if (
+          !account.scopes.includes("instagram_basic") ||
+          !account.scopes.includes("instagram_content_publish") ||
+          !account.scopes.includes("pages_read_engagement")
+        ) {
+          throw new PublishingError(
+            "Reconnect Facebook to allow Instagram publishing.",
+            "The required Instagram publishing permissions are missing.",
+            true,
+          );
+        }
+      } else if (!account.scopes.includes("video.publish")) {
+        throw new PublishingError(
+          "Reconnect TikTok to allow direct posting.",
+          "The video.publish permission is missing.",
+          true,
+        );
+      }
+
+      if (
+        activeTarget.platform !== "youtube" &&
+        activeTarget.platform !== "facebook" &&
+        activeTarget.platform !== "instagram" &&
+        activeTarget.platform !== "tiktok"
+      ) {
         throw new PublishingError(
           "Real publishing is not yet available for this platform.",
-          "Enable Dry run to test non-YouTube and non-Facebook platforms.",
+          "Enable Dry run to test unsupported platforms.",
         );
       }
 
@@ -140,7 +169,12 @@ async function executeTarget(targetId: string, userId: string) {
       const onProcessing = async () => {
         await setTarget(activeTarget.id, { status: "processing" });
       };
-      let result: { externalId: string; externalUrl: string };
+      let result: {
+        externalId: string;
+        externalUrl: string | null;
+        status?: "published" | "published_privately";
+        message?: string;
+      };
       if (activeTarget.platform === "youtube") {
         result = await publishYouTubeVideo({
           account,
@@ -162,7 +196,7 @@ async function executeTarget(targetId: string, userId: string) {
           existingVideoId: activeTarget.external_id,
           onProcessing,
         });
-      } else {
+      } else if (activeTarget.platform === "facebook") {
         result = await publishFacebookPage({
           account,
           settings: {
@@ -175,12 +209,64 @@ async function executeTarget(targetId: string, userId: string) {
           existingExternalId: activeTarget.external_id,
           onProcessing,
         });
+      } else if (activeTarget.platform === "instagram") {
+        result = await publishInstagramPost({
+          account,
+          settings: {
+            caption: String(activeTarget.settings.caption ?? ""),
+            coverFrame: activeTarget.settings.coverFrame === "middle" || activeTarget.settings.coverFrame === "last"
+              ? activeTarget.settings.coverFrame
+              : "opening",
+            altText: String(activeTarget.settings.altText ?? ""),
+          },
+          media: activeJob.media,
+          mediaUrls,
+          existingExternalId: activeTarget.external_id,
+          onProcessing,
+          onContainer: async (containerId) => {
+            await setTarget(activeTarget.id, {
+              status: "processing",
+              external_id: `ig-container:${containerId}`,
+            });
+          },
+        });
+      } else {
+        result = await publishTikTokPost({
+          account,
+          settings: {
+            caption: String(activeTarget.settings.caption ?? ""),
+            photoTitle: String(activeTarget.settings.photoTitle ?? ""),
+            privacyLevel: String(activeTarget.settings.privacyLevel ?? "SELF_ONLY") as
+              | "PUBLIC_TO_EVERYONE"
+              | "MUTUAL_FOLLOW_FRIENDS"
+              | "FOLLOWER_OF_CREATOR"
+              | "SELF_ONLY",
+            allowComments: activeTarget.settings.allowComments === true,
+            allowDuet: activeTarget.settings.allowDuet === true,
+            allowStitch: activeTarget.settings.allowStitch === true,
+            brandContent: activeTarget.settings.brandContent === true,
+            ownBrandContent: activeTarget.settings.ownBrandContent === true,
+            consent: activeTarget.settings.consent === true,
+          },
+          media: activeJob.media,
+          mediaUrls,
+          existingPublishId: activeTarget.external_id,
+          onProcessing,
+          onPublishId: async (publishId) => {
+            await setTarget(activeTarget.id, {
+              status: "processing",
+              external_id: publishId,
+            });
+          },
+        });
       }
       await setTarget(activeTarget.id, {
-        status: "published",
+        status: result.status ?? "published",
         external_id: result.externalId,
         external_url: result.externalUrl,
-        error: null,
+        error: result.message
+          ? JSON.stringify({ message: result.message, details: "", reconnect: false })
+          : null,
       });
       published = true;
     }
@@ -193,14 +279,12 @@ async function executeTarget(targetId: string, userId: string) {
       return;
     }
     const secrets: string[] = [];
-    if (target.platform === "youtube" || target.platform === "facebook") {
-      try {
-        const provider = target.platform === "youtube" ? "google" : "facebook";
-        const account = (await getAccounts(userId, provider))[0];
-        if (account) secrets.push(account.accessToken);
-      } catch {
-        // The failure is still stored below; no credential material is included.
-      }
+    try {
+      const provider = target.platform === "youtube" ? "google" : target.platform;
+      const account = (await getAccounts(userId, provider))[0];
+      if (account) secrets.push(account.accessToken);
+    } catch {
+      // The failure is still stored below; no credential material is included.
     }
     const publishError = error instanceof PublishingError
       ? error
@@ -209,7 +293,11 @@ async function executeTarget(targetId: string, userId: string) {
           ? error.message
           : target.platform === "youtube"
             ? "YouTube couldn't publish this video."
-            : "Facebook couldn't publish this post.",
+            : target.platform === "facebook"
+              ? "Facebook couldn't publish this post."
+              : target.platform === "instagram"
+                ? "Instagram couldn't publish this post."
+                : "TikTok couldn't publish this post.",
         error instanceof Error ? error.message : "The publishing request failed.",
         error instanceof GoogleReconnectRequiredError,
         target.external_id ?? undefined,
@@ -228,9 +316,11 @@ async function executeTarget(targetId: string, userId: string) {
       external_url: publishError.externalUrl ?? null,
       error: serializedError,
     });
-    if (publishError.tokenExpired) {
+    if (publishError.tokenExpired &&
+      (target.platform === "youtube" || target.platform === "facebook" ||
+        target.platform === "instagram" || target.platform === "tiktok")) {
       try {
-        const provider = target.platform === "youtube" ? "google" : "facebook";
+        const provider = target.platform === "youtube" ? "google" : target.platform;
         const account = (await getAccounts(userId, provider))[0];
         if (account) {
           await markConnectedAccountExpired({

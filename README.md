@@ -16,6 +16,18 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Publishing setup
+
+Real publishing is available for YouTube videos, Facebook Pages, Instagram professional accounts linked to a Page, and TikTok Direct Post. Apply `supabase/publish_jobs.sql` in the Supabase SQL editor before using it. It creates the private `post-media` bucket and publishing tables/policies. Keep `SUPABASE_SERVICE_ROLE_KEY` server-only, and set `NEXTAUTH_URL` to the public HTTPS origin that serves `/api/media/<token>`; TikTok must be able to fetch that URL without redirects. There are no additional environment variables for these publishers.
+
+Connect each platform again after adding permissions so the app receives the new scopes:
+
+- **Meta / Facebook and Instagram:** Add `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `instagram_basic`, and `instagram_content_publish` to the Meta app. The Facebook account must have a Page task that permits creating content, and the Instagram account must be Professional and linked to that Page. In Development mode, add the Facebook account as an app administrator, developer, or tester and give it access to the test Page and Instagram account. Request Advanced Access and complete Meta App Review before enabling these permissions for people outside the app roles.
+- **Google / YouTube:** Enable the YouTube Data API v3 and request the `youtube.upload` scope. For an External OAuth consent screen in Testing, add each Google account that will connect as a test user. Move the consent screen to production and complete any Google verification required for the audience before general access.
+- **TikTok:** Enable Login Kit and the `user.info.basic` and `video.publish` scopes. Add each account that will connect as an app tester while the app is in Development mode. Verify the production HTTPS domain or URL prefix used by `NEXTAUTH_URL` in the TikTok Developer Portal; the media endpoint must be publicly reachable by TikTok. Direct Post requires TikTok app audit for public visibility. Until audited, TikTok may require the post to be private; the app reports that outcome as **Published privately** and never presents it as public.
+
+The TikTok creator settings are loaded from `creator_info/query` when the Create page opens; privacy choices and the video-duration limit therefore reflect the connected account. TikTok requires explicit posting consent for every post. The post form sends media directly to the private Supabase bucket, then platforms fetch it from the temporary first-party media URL. Media and its URL token expire and are cleaned up after publishing or by the 24-hour cleanup window.
+
 ## Instagram connection setup
 
 Instagram connects through the existing Facebook Login flow. Link your Instagram professional account to the Facebook Page you manage, and grant the app the requested Page and Instagram permissions. Register both OAuth redirect URIs in the Meta app dashboard:
@@ -42,7 +54,7 @@ Inbox notifications are stored in Supabase. Apply `supabase/migrations/202612050
 
 ## TikTok connection setup
 
-Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic` and `video.list` scopes in the TikTok developer portal, and register these static redirect URIs:
+Set `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, enable Login Kit and the `user.info.basic`, `video.list`, and `video.publish` scopes in the TikTok developer portal, and register these static redirect URIs:
 
 ```text
 https://social-inbox-ashen.vercel.app/api/connect/tiktok/callback

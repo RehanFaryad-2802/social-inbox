@@ -36,6 +36,7 @@ export const authOptions: NextAuthOptions = {
             "pages_manage_metadata",
             "pages_messaging",
             "instagram_basic",
+            "instagram_content_publish",
             "instagram_manage_comments",
             "instagram_manage_messages",
           ].join(","),

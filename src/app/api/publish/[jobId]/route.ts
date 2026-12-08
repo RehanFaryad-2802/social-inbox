@@ -73,7 +73,9 @@ export async function GET(
         reconnectUrl: parseError(target.error)?.reconnect
           ? target.platform === "youtube"
             ? "/api/connect/google"
-            : "/api/connect/facebook"
+            : target.platform === "tiktok"
+              ? "/api/connect/tiktok"
+              : "/api/connect/facebook"
           : null,
       })),
     }, { headers: { "Cache-Control": "no-store" } });

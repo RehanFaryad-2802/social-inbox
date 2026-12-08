@@ -29,6 +29,7 @@ import {
 import { uploadLimits } from "@/lib/upload/limits";
 
 type InfoField = "title" | "description" | "tags";
+type TikTokPrivacy = "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY";
 type PlatformOverrides = Partial<Record<
   CreatePlatform,
   Partial<Record<InfoField, string | string[]>>
@@ -46,11 +47,12 @@ type CreateForm = {
   facebook: { pageId: string };
   instagram: { coverFrame: string; altText: string };
   tiktok: {
-    privacy: "Only me" | "Friends" | "Everyone";
+    privacy: TikTokPrivacy;
     allowComments: boolean;
     allowDuet: boolean;
     allowStitch: boolean;
-    commercialContent: boolean;
+    brandContent: boolean;
+    ownBrandContent: boolean;
     consent: boolean;
   };
 };
@@ -75,7 +77,16 @@ type Connection = {
 };
 
 type FacebookPage = { id: string; name: string };
-type PublishStatus = "waiting" | "uploading" | "processing" | "published" | "failed";
+type TikTokCreatorInfo = {
+  username: string;
+  nickname: string;
+  privacyLevelOptions: TikTokPrivacy[];
+  commentDisabled: boolean;
+  duetDisabled: boolean;
+  stitchDisabled: boolean;
+  maxVideoPostDurationSeconds: number | null;
+};
+type PublishStatus = "waiting" | "uploading" | "processing" | "published" | "published_privately" | "failed";
 type PlatformResult = {
   status: PublishStatus;
   targetId?: string;
@@ -92,14 +103,24 @@ const initialForm: CreateForm = {
   facebook: { pageId: "" },
   instagram: { coverFrame: "", altText: "" },
   tiktok: {
-    privacy: "Only me",
+    privacy: "SELF_ONLY",
     allowComments: true,
     allowDuet: true,
     allowStitch: true,
-    commercialContent: false,
+    brandContent: false,
+    ownBrandContent: false,
     consent: false,
   },
 };
+
+function tikTokPrivacyLabel(value: TikTokPrivacy) {
+  switch (value) {
+    case "PUBLIC_TO_EVERYONE": return "Everyone";
+    case "MUTUAL_FOLLOW_FRIENDS": return "Friends";
+    case "FOLLOWER_OF_CREATOR": return "Followers";
+    case "SELF_ONLY": return "Only me";
+  }
+}
 
 const textFieldClass =
   "min-w-0 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20";
@@ -147,11 +168,16 @@ function readFormDraft(): CreateForm {
         altText: typeof instagram.altText === "string" ? instagram.altText : "",
       },
       tiktok: {
-        privacy: tiktok.privacy === "Friends" || tiktok.privacy === "Everyone" ? tiktok.privacy : "Only me",
+        privacy: tiktok.privacy === "PUBLIC_TO_EVERYONE" ||
+          tiktok.privacy === "MUTUAL_FOLLOW_FRIENDS" ||
+          tiktok.privacy === "FOLLOWER_OF_CREATOR"
+          ? tiktok.privacy
+          : "SELF_ONLY",
         allowComments: typeof tiktok.allowComments === "boolean" ? tiktok.allowComments : true,
         allowDuet: typeof tiktok.allowDuet === "boolean" ? tiktok.allowDuet : true,
         allowStitch: typeof tiktok.allowStitch === "boolean" ? tiktok.allowStitch : true,
-        commercialContent: tiktok.commercialContent === true,
+        brandContent: tiktok.brandContent === true,
+        ownBrandContent: tiktok.ownBrandContent === true,
         consent: false,
       },
     };
@@ -305,10 +331,12 @@ function Toggle({
   label,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <label className="flex items-center justify-between gap-3 py-1.5 text-sm">
@@ -319,7 +347,8 @@ function Toggle({
         aria-label={label}
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${checked ? "bg-emerald-700" : "bg-[var(--border)]"}`}
+        disabled={disabled}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-emerald-700" : "bg-[var(--border)]"}`}
       >
         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
       </button>
@@ -361,6 +390,9 @@ export default function CreatePostPage() {
   const [connectionsError, setConnectionsError] = useState("");
   const [facebookPages, setFacebookPages] = useState<FacebookPage[]>([]);
   const [pagesError, setPagesError] = useState("");
+  const [tiktokCreatorInfo, setTikTokCreatorInfo] = useState<TikTokCreatorInfo | null>(null);
+  const [tiktokInfoError, setTikTokInfoError] = useState("");
+  const [tiktokReconnectUrl, setTikTokReconnectUrl] = useState("");
   const [selected, setSelected] = useState<Record<CreatePlatform, boolean>>({
     youtube: false,
     facebook: false,
@@ -392,16 +424,17 @@ export default function CreatePostPage() {
     () => createPlatformNames.filter((platform) => {
       const connection = connections.find((item) => item.platform === platform);
       const connected = connection?.connected === true && connection.status === "connected";
-      const readyForLive = (platform === "youtube" || platform === "facebook") &&
-        connection?.publishingReady === true;
+      const readyForLive = connection?.publishingReady === true &&
+        (platform !== "tiktok" || tiktokCreatorInfo !== null);
       return selected[platform] &&
         mediaCandidates.includes(platform) &&
         connected &&
         (dryRun || readyForLive);
     }),
-    [connections, dryRun, mediaCandidates, selected],
+    [connections, dryRun, mediaCandidates, selected, tiktokCreatorInfo],
   );
   const facebookConnection = connections.find((item) => item.platform === "facebook");
+  const tiktokConnection = connections.find((item) => item.platform === "tiktok");
   const connected = (platform: CreatePlatform) => {
     const connection = connections.find((item) => item.platform === platform);
     return connection?.connected === true && (connection.status === undefined || connection.status === "connected");
@@ -410,8 +443,8 @@ export default function CreatePostPage() {
     if (!connected(platform)) return false;
     if (dryRun) return true;
     const connection = connections.find((item) => item.platform === platform);
-    return (platform === "youtube" || platform === "facebook") &&
-      connection?.publishingReady === true;
+    return connection?.publishingReady === true &&
+      (platform !== "tiktok" || tiktokCreatorInfo !== null);
   };
   const selectedPage = facebookPages.find((page) => page.id === form.facebook.pageId);
 
@@ -509,6 +542,62 @@ export default function CreatePostPage() {
   }, [facebookConnection?.connected, facebookConnection?.status]);
 
   useEffect(() => {
+    if (
+      !tiktokConnection?.connected ||
+      tiktokConnection.status !== "connected" ||
+      tiktokConnection.publishingReady !== true
+    ) {
+      setTikTokCreatorInfo(null);
+      setTikTokInfoError("");
+      setTikTokReconnectUrl("");
+      return;
+    }
+    let active = true;
+    setTikTokCreatorInfo(null);
+    setTikTokInfoError("");
+    setTikTokReconnectUrl("");
+    void fetch("/api/create/tiktok", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as {
+          creator?: TikTokCreatorInfo;
+          error?: string;
+          reconnectUrl?: string;
+        };
+        if (!response.ok || !result.creator) {
+          if (active) setTikTokReconnectUrl(result.reconnectUrl || "");
+          throw new Error(result.error || "Could not load TikTok creator options.");
+        }
+        if (active) {
+          setTikTokCreatorInfo(result.creator);
+          setTikTokInfoError("");
+          setTikTokReconnectUrl(result.reconnectUrl || "");
+          setForm((current) => ({
+            ...current,
+            tiktok: {
+              ...current.tiktok,
+              privacy: result.creator!.privacyLevelOptions.includes(current.tiktok.privacy)
+                ? current.tiktok.privacy
+                : result.creator!.privacyLevelOptions[0] ?? "SELF_ONLY",
+              allowComments: result.creator!.commentDisabled ? false : current.tiktok.allowComments,
+              allowDuet: result.creator!.duetDisabled ? false : current.tiktok.allowDuet,
+              allowStitch: result.creator!.stitchDisabled ? false : current.tiktok.allowStitch,
+            },
+          }));
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setTikTokCreatorInfo(null);
+          setTikTokInfoError(error instanceof Error ? error.message : "Could not load TikTok creator options.");
+          setTikTokReconnectUrl("");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [tiktokConnection?.connected, tiktokConnection?.publishingReady, tiktokConnection?.status]);
+
+  useEffect(() => {
     setSelected((current) => {
       const next = { ...current };
       for (const platform of createPlatformNames) {
@@ -516,14 +605,14 @@ export default function CreatePostPage() {
         const platformConnected = connection?.connected === true &&
           connection.status === "connected" &&
           (dryRun || (
-            (platform === "youtube" || platform === "facebook") &&
-            connection.publishingReady === true
+            connection.publishingReady === true &&
+            (platform !== "tiktok" || tiktokCreatorInfo !== null)
           ));
         if (!mediaCandidates.includes(platform) || !platformConnected) next[platform] = false;
       }
       return next;
     });
-  }, [dryRun, mediaCandidates, connections]);
+  }, [dryRun, mediaCandidates, connections, tiktokCreatorInfo]);
 
   useEffect(() => {
     if (selectedPlatforms.length === 0) {
@@ -567,7 +656,11 @@ export default function CreatePostPage() {
         }
         setResults(nextResults);
         const complete = (result.targets ?? []).length > 0 &&
-          result.targets!.every((target) => target.status === "published" || target.status === "failed");
+          result.targets!.every((target) =>
+            target.status === "published" ||
+            target.status === "published_privately" ||
+            target.status === "failed",
+          );
         if (complete) {
           setPublishing(false);
           if (timer !== undefined) window.clearInterval(timer);
@@ -854,8 +947,21 @@ export default function CreatePostPage() {
       if (caption.length > 2200) errors.push("Instagram captions must be 2,200 characters or fewer.");
       if (form.instagram.altText.length > 1000) errors.push("Instagram alt text must be 1,000 characters or fewer.");
       if (mediaType === "text") errors.push("Instagram posts require media.");
-      if (media.some((item) => !supportsImageMimeType(platform, imageMimeFor(item.file))) && mediaType === "images") {
-        errors.push("Instagram image posts require JPEG files.");
+      const photos = media.filter((item) => item.type === "image");
+      if (photos.some((item) =>
+        !supportsImageMimeType(platform, imageMimeFor(item.file)) ||
+        item.file.size > (createPlatforms.instagram.limits.photoBytes ?? 0) ||
+        (item.width !== null && item.height !== null &&
+          (item.width / item.height < 0.8 || item.width / item.height > 1.91)),
+      ) && mediaType === "images") {
+        errors.push("Instagram images must be JPEG, no larger than 8 MB, and have an aspect ratio between 4:5 and 1.91:1.");
+      }
+      const video = media.find((item) => item.type === "video");
+      if (video && (
+        video.file.size > (createPlatforms.instagram.limits.videoBytes ?? 0) ||
+        (video.duration !== null && (video.duration < 3 || video.duration > 900))
+      )) {
+        errors.push("Instagram Reels must be between 3 seconds and 15 minutes, and no larger than 300 MB.");
       }
       const hashtagCount = (caption.match(/#[\p{L}\p{N}_]+/gu) ?? []).length;
       if (hashtagCount > 30) errors.push("Instagram allows up to 30 hashtags.");
@@ -866,6 +972,29 @@ export default function CreatePostPage() {
       if (caption.length > limit) errors.push(`TikTok ${mediaType === "images" ? "photo descriptions" : "captions"} must be ${limit} characters or fewer.`);
       if (!form.tiktok.consent) errors.push("Confirm the TikTok posting consent.");
       if (mediaType === "text") errors.push("TikTok posts require media.");
+      if (!dryRun && !tiktokCreatorInfo) errors.push(tiktokInfoError || "Load TikTok creator settings before publishing.");
+      if (tiktokCreatorInfo && !tiktokCreatorInfo.privacyLevelOptions.includes(form.tiktok.privacy)) {
+        errors.push("Choose a privacy option allowed by your TikTok account.");
+      }
+      if (mediaType === "images" && String(valueFor("tiktok", "title")).length > 90) {
+        errors.push("TikTok photo titles must be 90 characters or fewer.");
+      }
+      const video = media.find((item) => item.type === "video");
+      if (video && (
+        video.file.size > (createPlatforms.tiktok.limits.videoBytes ?? 0) ||
+        (video.duration !== null && tiktokCreatorInfo?.maxVideoPostDurationSeconds !== null &&
+          tiktokCreatorInfo?.maxVideoPostDurationSeconds !== undefined &&
+          video.duration > tiktokCreatorInfo.maxVideoPostDurationSeconds)
+      )) {
+        errors.push(`TikTok videos must be no larger than 100 MB${tiktokCreatorInfo?.maxVideoPostDurationSeconds ? ` and no longer than ${tiktokCreatorInfo.maxVideoPostDurationSeconds} seconds` : ""}.`);
+      }
+      const photos = media.filter((item) => item.type === "image");
+      if (photos.some((item) =>
+        !supportsImageMimeType(platform, imageMimeFor(item.file)) ||
+        item.file.size > (createPlatforms.tiktok.limits.photoBytes ?? 0),
+      )) {
+        errors.push("TikTok photos must be JPEG or WebP and no larger than 20 MB each.");
+      }
     }
     return errors;
   }
@@ -936,7 +1065,23 @@ export default function CreatePostPage() {
                 message: String(valueFor(platform, "description")),
                 videoTitle: mediaType === "video" ? String(valueFor(platform, "title")) : "",
               }
-            : {},
+            : platform === "instagram"
+              ? {
+                  caption: platformCaption(platform),
+                  coverFrame: form.instagram.coverFrame,
+                  altText: form.instagram.altText,
+                }
+              : {
+                  caption: platformCaption(platform),
+                  photoTitle: mediaType === "images" ? String(valueFor("tiktok", "title")) : "",
+                  privacyLevel: form.tiktok.privacy,
+                  allowComments: form.tiktok.allowComments,
+                  allowDuet: form.tiktok.allowDuet,
+                  allowStitch: form.tiktok.allowStitch,
+                  brandContent: form.tiktok.brandContent,
+                  ownBrandContent: form.tiktok.ownBrandContent,
+                  consent: form.tiktok.consent,
+                },
       }));
       const response = await fetch("/api/publish", {
         method: "POST",
@@ -1340,11 +1485,36 @@ export default function CreatePostPage() {
     }
     const caption = platformCaption(platform);
     const captionLimit = mediaType === "images" ? 4000 : 2200;
+    const tiktokPrivacyOptions = tiktokCreatorInfo?.privacyLevelOptions ??
+      ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "PUBLIC_TO_EVERYONE"] as TikTokPrivacy[];
     return (
       <>
         <div className="flex items-center justify-between">
           <p className="text-xs text-[var(--muted)]">Adapt the common information for TikTok.</p>{adapt}
         </div>
+        {tiktokCreatorInfo && !dryRun && (
+          <p className="text-xs text-[var(--muted)]">
+            Posting as @{tiktokCreatorInfo.username}
+            {mediaType === "video" && tiktokCreatorInfo.maxVideoPostDurationSeconds !== null
+              ? ` · Videos up to ${tiktokCreatorInfo.maxVideoPostDurationSeconds} seconds`
+              : ""}
+          </p>
+        )}
+        {tiktokInfoError && !dryRun && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <p>{tiktokInfoError}</p>
+            {tiktokReconnectUrl && <Link className="mt-1 inline-block font-semibold underline" href={tiktokReconnectUrl}>Reconnect TikTok</Link>}
+          </div>
+        )}
+        {mediaType === "images" && renderOverrideText(
+          "tiktok",
+          "title",
+          "Photo title",
+          String(valueFor("tiktok", "title")),
+          90,
+          false,
+          (value) => updateOverride("tiktok", "title", value),
+        )}
         <div>
           <InfoLabel counter={`${caption.length}/${captionLimit}`}>Caption</InfoLabel>
           <textarea value={caption} onChange={(event) => {
@@ -1359,16 +1529,17 @@ export default function CreatePostPage() {
         <label className="block">
           <InfoLabel>Privacy</InfoLabel>
           <select value={form.tiktok.privacy} onChange={(event) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, privacy: event.target.value as CreateForm["tiktok"]["privacy"] } }))} className={textFieldClass}>
-            <option>Only me</option>
-            <option>Friends</option>
-            <option>Everyone</option>
+            {tiktokPrivacyOptions.map((option) => (
+              <option key={option} value={option}>{tikTokPrivacyLabel(option)}</option>
+            ))}
           </select>
         </label>
         <div className="space-y-1">
-          <Toggle label="Allow comments" checked={form.tiktok.allowComments} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowComments: value } }))} />
-          <Toggle label="Allow duet" checked={form.tiktok.allowDuet} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowDuet: value } }))} />
-          <Toggle label="Allow stitch" checked={form.tiktok.allowStitch} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowStitch: value } }))} />
-          <Toggle label="Commercial content disclosure" checked={form.tiktok.commercialContent} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, commercialContent: value } }))} />
+          <Toggle label="Allow comments" checked={form.tiktok.allowComments} disabled={tiktokCreatorInfo?.commentDisabled === true} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowComments: value } }))} />
+          <Toggle label="Allow duet" checked={form.tiktok.allowDuet} disabled={tiktokCreatorInfo?.duetDisabled === true} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowDuet: value } }))} />
+          <Toggle label="Allow stitch" checked={form.tiktok.allowStitch} disabled={tiktokCreatorInfo?.stitchDisabled === true} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, allowStitch: value } }))} />
+          <Toggle label="Branded content" checked={form.tiktok.brandContent} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, brandContent: value } }))} />
+          <Toggle label="Promotional content for my own brand" checked={form.tiktok.ownBrandContent} onChange={(value) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, ownBrandContent: value } }))} />
         </div>
         <label className="flex items-start gap-2 text-xs text-[var(--foreground)]">
           <input type="checkbox" checked={form.tiktok.consent} onChange={(event) => patchForm((current) => ({ ...current, tiktok: { ...current.tiktok, consent: event.target.checked } }))} className="mt-0.5 accent-emerald-700" />
@@ -1538,7 +1709,7 @@ export default function CreatePostPage() {
               <p className="mb-2 text-xs text-[var(--muted)]">
                 {dryRun
                   ? "Dry run is on: mock publishers will be used."
-                  : "Dry run is off: YouTube and Facebook Page publish for real after confirmation."}
+                    : "Dry run is off: selected platforms publish for real after confirmation."}
               </p>
               {publishSettingsError && (
                 <p role="status" className="mb-3 text-xs text-amber-700 dark:text-amber-300">
@@ -1552,8 +1723,10 @@ export default function CreatePostPage() {
                       const connection = connections.find((item) => item.platform === platform);
                       const canUse = canSelectPlatform(platform);
                       const needsReconnect = Boolean(connection?.publishingMessage) && !dryRun;
-                      const liveUnsupported = !dryRun && connected(platform) &&
-                        platform !== "youtube" && platform !== "facebook";
+                      const liveNotReady = !dryRun && connected(platform) && (
+                        connection?.publishingReady !== true ||
+                        (platform === "tiktok" && tiktokCreatorInfo === null)
+                      );
                       return (
                     <>
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1579,12 +1752,16 @@ export default function CreatePostPage() {
                           checked={selected[platform]}
                           onChange={(value) => togglePlatform(platform, value)}
                         />
-                      ) : connectionsLoaded && liveUnsupported && !dryRun ? (
-                        <span className="text-xs text-[var(--muted)]">Enable Dry run to test</span>
                       ) : connectionsLoaded && (needsReconnect || connection?.status === "token_expired") ? (
                         <Link href={createPlatforms[platform].connectHref} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                           Reconnect <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
                         </Link>
+                      ) : connectionsLoaded && liveNotReady ? (
+                        <span className="text-xs text-[var(--muted)]">
+                          {platform === "tiktok"
+                            ? tiktokInfoError || "Loading creator options..."
+                            : connection?.publishingMessage || "Enable Dry run to test"}
+                        </span>
                       ) : connectionsLoaded ? (
                         <Link href={createPlatforms[platform].connectHref} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                           Connect <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
@@ -1699,15 +1876,17 @@ export default function CreatePostPage() {
                       <div key={platform} className="rounded-lg border border-[var(--border)] p-3">
                         <div className="flex items-center justify-between gap-2 text-sm">
                           <span className="font-semibold">{createPlatforms[platform].name}</span>
-                          <span className={`inline-flex items-center gap-1.5 text-xs ${result.status === "failed" ? "text-rose-700 dark:text-rose-300" : result.status === "published" ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)]"}`}>
+                          <span className={`inline-flex items-center gap-1.5 text-xs ${result.status === "failed" ? "text-rose-700 dark:text-rose-300" : result.status === "published" || result.status === "published_privately" ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)]"}`}>
                             {result.status === "uploading" || result.status === "processing"
                               ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                              : result.status === "published"
+                              : result.status === "published" || result.status === "published_privately"
                                 ? <Check className="h-3.5 w-3.5" />
                                 : result.status === "failed"
                                   ? <AlertCircle className="h-3.5 w-3.5" />
                                   : <Clock3 className="h-3.5 w-3.5" />}
-                            {result.status[0].toLocaleUpperCase() + result.status.slice(1)}
+                            {result.status === "published_privately"
+                              ? "Published privately"
+                              : result.status[0].toLocaleUpperCase() + result.status.slice(1)}
                           </span>
                         </div>
                         {result.status === "published" && (
@@ -1718,6 +1897,11 @@ export default function CreatePostPage() {
                           ) : (
                             <p className="mt-1 text-xs text-[var(--muted)]">Mock publish complete.</p>
                           )
+                        )}
+                        {result.status === "published_privately" && (
+                          <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                            {result.message || "Published privately. Saved as Only me."}
+                          </p>
                         )}
                         {result.status === "failed" && (
                           <div className="mt-2 space-y-2 text-xs">

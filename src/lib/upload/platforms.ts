@@ -16,6 +16,11 @@ export type CreatePlatformConfig = {
     thumbnailBytes?: number;
     movieThumbnailBytes?: number;
     photoBytes?: number;
+    videoBytes?: number;
+    photoCount?: number;
+    imageMaxLongEdge?: number;
+    minimumVideoSeconds?: number;
+    maximumVideoSeconds?: number;
     description?: number;
     photoDescription?: number;
     tagsTotal?: number;
@@ -75,7 +80,16 @@ export const createPlatforms: Record<CreatePlatform, CreatePlatformConfig> = {
     name: "Instagram",
     connectHref: "/api/connect/facebook",
     capabilities: { video: true, imageMimeTypes: ["image/jpeg"], text: false },
-    limits: { caption: 2200, hashtags: 30, altText: 1000 },
+    limits: {
+      caption: 2200,
+      hashtags: 30,
+      altText: 1000,
+      photoBytes: 8 * 1024 * 1024,
+      photoCount: 20,
+      videoBytes: 300 * 1024 * 1024,
+      minimumVideoSeconds: 3,
+      maximumVideoSeconds: 15 * 60,
+    },
     sources: [
       "https://developers.facebook.com/documentation/instagram-platform/content-publishing",
       "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media",
@@ -94,6 +108,10 @@ export const createPlatforms: Record<CreatePlatform, CreatePlatformConfig> = {
       description: 2200,
       photoDescription: 4000,
       caption: 2200,
+      videoBytes: 4 * 1024 * 1024 * 1024,
+      photoBytes: 20 * 1024 * 1024,
+      photoCount: 35,
+      imageMaxLongEdge: 1920,
     },
     sources: [
       "https://developers.tiktok.com/doc/content-posting-api-reference-video-post/",

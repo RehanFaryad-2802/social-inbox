@@ -14,6 +14,8 @@ type ConnectionPlatform = (typeof connectionPlatforms)[number];
 const publishingScopes: Partial<Record<ConnectionPlatform, string[]>> = {
   youtube: ["https://www.googleapis.com/auth/youtube.upload"],
   facebook: ["pages_manage_posts", "pages_read_engagement"],
+  instagram: ["instagram_basic", "instagram_content_publish", "pages_read_engagement"],
+  tiktok: ["video.publish"],
 };
 
 export async function GET() {
@@ -103,7 +105,9 @@ export async function GET() {
           publishingMessage: missingPublishingScopes.length > 0
             ? platform === "youtube"
               ? "Reconnect Google to allow uploads."
-              : "Reconnect Facebook to allow posting."
+              : platform === "facebook" || platform === "instagram"
+                ? "Reconnect Facebook to allow posting."
+                : "Reconnect TikTok to allow direct posting."
             : undefined,
           statusMessage,
           error: connectionError,
