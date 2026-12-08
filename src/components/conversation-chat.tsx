@@ -153,7 +153,7 @@ export default function ConversationChat({
           type="button"
           onClick={onBack}
           aria-label="Back to inbox"
-          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+          className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
@@ -179,7 +179,7 @@ export default function ConversationChat({
           onClick={onToggleStar}
           aria-label={conversation.isStarred ? "Remove star from conversation" : "Star conversation"}
           title={conversation.isStarred ? "Remove star" : "Star"}
-          className={`rounded-lg p-2 ${conversation.isStarred ? "text-amber-500" : "text-slate-400 hover:text-amber-500"}`}
+          className={`rounded-lg p-2 ${conversation.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-amber-500"}`}
         >
           <Star className="h-5 w-5" fill={conversation.isStarred ? "currentColor" : "none"} />
         </button>
@@ -188,7 +188,7 @@ export default function ConversationChat({
           onClick={onToggleDone}
           aria-label={conversation.isDone ? "Move conversation to inbox" : "Mark conversation done"}
           title={conversation.isDone ? "Move to inbox" : "Mark done"}
-          className="rounded-lg p-2 text-slate-400 hover:text-slate-700"
+          className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]"
         >
           <Archive className="h-5 w-5" />
         </button>

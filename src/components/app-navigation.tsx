@@ -22,7 +22,7 @@ import {
 import Avatar from "@/components/avatar";
 import NotificationBell from "@/components/notification-bell";
 import { useUnreadCount } from "@/components/unread-count-provider";
-import { useScrollLock } from "@/lib/use-scroll-lock";
+import { resetScrollLock, useScrollLock } from "@/lib/use-scroll-lock";
 
 const tabs = [
   { href: "/", label: "Posts", icon: LayoutGrid },
@@ -54,6 +54,7 @@ export default function AppNavigation() {
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
+    resetScrollLock();
     const frame = requestAnimationFrame(() => setAccountPanelOpen(false));
     return () => cancelAnimationFrame(frame);
   }, [pathname]);

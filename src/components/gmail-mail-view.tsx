@@ -103,7 +103,7 @@ export function GmailThreadRow({
           aria-label={conversation.isStarred ? "Remove star from thread" : "Star thread"}
           title={conversation.isStarred ? "Remove star" : "Star"}
           className={`rounded p-1.5 ${
-            conversation.isStarred ? "text-amber-500" : "text-slate-400 hover:text-amber-500"
+            conversation.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-amber-500"
           }`}
         >
           <Star className="h-4 w-4" fill={conversation.isStarred ? "currentColor" : "none"} />
@@ -113,7 +113,7 @@ export function GmailThreadRow({
           onClick={onToggleDone}
           aria-label={conversation.isDone ? "Move thread to inbox" : "Archive thread"}
           title={conversation.isDone ? "Move to inbox" : "Archive"}
-          className="rounded p-1.5 text-slate-400 hover:text-slate-700"
+          className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]"
         >
           <Archive className="h-4 w-4" />
         </button>
@@ -179,7 +179,7 @@ export function GmailThreadView({
             type="button"
             onClick={onBack}
             aria-label="Back to inbox"
-            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+            className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -195,7 +195,7 @@ export function GmailThreadView({
           <button
             type="button"
             onClick={onToggleDone}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
           >
             <Archive className="h-4 w-4" />
             {conversation.isDone ? "Move to inbox" : "Archive (Done)"}
@@ -204,8 +204,8 @@ export function GmailThreadView({
             type="button"
             onClick={onToggleStar}
             aria-label={conversation.isStarred ? "Remove star" : "Star"}
-            className={`rounded-lg border border-slate-200 p-1.5 ${
-              conversation.isStarred ? "text-amber-500" : "text-slate-500 hover:text-amber-500"
+            className={`rounded-lg border border-[var(--border)] p-1.5 ${
+              conversation.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-amber-500"
             }`}
           >
             <Star className="h-4 w-4" fill={conversation.isStarred ? "currentColor" : "none"} />
@@ -213,7 +213,7 @@ export function GmailThreadView({
           <button
             type="button"
             onClick={onMarkUnread}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
           >
             <Mail className="h-4 w-4" />
             Mark as unread
@@ -223,7 +223,7 @@ export function GmailThreadView({
               href={latest.link}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
             >
               Open in Gmail
               <ExternalLink className="h-3.5 w-3.5" />

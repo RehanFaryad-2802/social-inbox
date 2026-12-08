@@ -85,7 +85,7 @@ export default function FilterPanel({
             type="button"
             disabled={savingDefault}
             onClick={onSaveAsDefault}
-            className="h-9 rounded-lg bg-[var(--filter-control-background)] px-2 text-[11px] font-semibold text-[var(--filter-control-foreground)] shadow-sm transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--foreground)] shadow-sm transition-colors hover:bg-[var(--surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {savingDefault ? "Saving..." : "Save as default"}
           </button>
@@ -117,17 +117,17 @@ function DropdownCard({ title, value, options, onChange }: FilterPanelDropdown) 
         <select
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="h-10 w-full min-w-0 appearance-none rounded-lg border border-transparent bg-[var(--filter-control-background)] px-3 pr-9 text-[13px] font-medium text-[var(--filter-control-foreground)] shadow-sm transition-colors hover:brightness-110 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+          className="h-10 w-full min-w-0 appearance-none rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 pr-9 text-[13px] font-medium text-[var(--foreground)] shadow-sm transition-colors hover:bg-[var(--surface-muted)] focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
         >
           {options.map((option) => (
-            <option key={option.value} value={option.value} disabled={option.disabled}>
+            <option key={option.value} value={option.value} disabled={option.disabled} className="bg-[var(--surface)] text-[var(--foreground)]">
               {option.label}{option.count === undefined ? "" : ` (${option.count})`}
             </option>
           ))}
         </select>
         <ChevronDown
           aria-hidden="true"
-          className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--filter-control-foreground)]"
+          className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--foreground)]"
         />
       </span>
     </label>

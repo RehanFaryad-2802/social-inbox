@@ -78,7 +78,7 @@ export default function ConversationRow({
           onClick={onToggleStar}
           aria-label={conversation.isStarred ? "Remove star from conversation" : "Star conversation"}
           title={conversation.isStarred ? "Remove star" : "Star"}
-          className={`rounded p-1 ${conversation.isStarred ? "text-amber-500" : "text-slate-400 hover:text-amber-500"}`}
+          className={`rounded p-1 ${conversation.isStarred ? "text-amber-500" : "text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-amber-500"}`}
         >
           <Star className="h-4 w-4" fill={conversation.isStarred ? "currentColor" : "none"} />
         </button>
@@ -87,7 +87,7 @@ export default function ConversationRow({
           onClick={onToggleDone}
           aria-label={conversation.isDone ? "Move conversation to inbox" : "Mark conversation done"}
           title={conversation.isDone ? "Move to inbox" : "Mark done"}
-          className="rounded p-1 text-slate-400 hover:text-slate-700"
+          className="rounded p-1 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]"
         >
           <Archive className="h-4 w-4" />
         </button>

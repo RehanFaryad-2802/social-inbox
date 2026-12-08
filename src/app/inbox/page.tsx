@@ -1639,15 +1639,15 @@ export default function InboxPage() {
   }
 
   return (
-    <main className="inbox-screen flex h-full min-h-0 flex-col overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-1 flex-col px-2 py-2 sm:px-3 sm:py-3">
-        <div className="mb-2 flex min-w-0 shrink-0 items-center justify-between gap-2">
+    <main className="inbox-route-shell inbox-screen flex h-full min-h-0 flex-col overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-1 flex-col px-2 py-1 sm:px-3 sm:py-2">
+        <div className="mb-1 flex min-w-0 shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2">
             <h1 className="shrink-0 text-xl font-bold text-[var(--foreground)]">
               Inbox{unreadCount > 0 && <span className="ml-1.5 text-sm font-semibold text-[var(--muted)]">({unreadCount})</span>}
             </h1>
             <span className="truncate text-[11px] text-[var(--muted)]">
-              Last synced: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : "—"}
+              Last updated {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : "—"}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1 overflow-visible">
@@ -1680,17 +1680,19 @@ export default function InboxPage() {
               type="button"
               onClick={() => void loadInbox(true)}
               disabled={loading || gmailCooldownSeconds > 0}
-              className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-60"
               aria-label={gmailCooldownSeconds > 0
-                ? `Refresh inbox in ${gmailCooldownSeconds} seconds`
-                : "Refresh inbox"}
+                ? `Refresh, Gmail available in ${gmailCooldownSeconds} seconds`
+                : "Refresh"}
               title={gmailCooldownSeconds > 0
-                ? `Gmail available in ${gmailCooldownSeconds} seconds`
-                : "Refresh inbox"}
+                ? `Refresh, Gmail available in ${gmailCooldownSeconds} seconds`
+                : "Refresh"}
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               {gmailCooldownSeconds > 0 && (
-                <span className="text-[10px] font-semibold">{gmailCooldownSeconds}s</span>
+                <span className="absolute -right-2 -top-1 rounded-full bg-[var(--surface-muted)] px-1 text-[9px] font-semibold leading-4 text-[var(--foreground)]">
+                  {gmailCooldownSeconds}s
+                </span>
               )}
             </button>
           </div>

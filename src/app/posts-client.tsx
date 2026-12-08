@@ -675,7 +675,7 @@ export default function PostsClient({
     <main
       className="min-h-[calc(100dvh-52px)] overflow-x-clip bg-[var(--background)] text-[var(--foreground)]"
     >
-      <div className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
+      <div className="mx-auto max-w-7xl px-3 py-1.5 sm:px-5 sm:py-2">
         {status === "loading" ? (
           <div className="animate-pulse space-y-3" aria-label="Loading posts">
             <div className="h-7 w-40 rounded bg-slate-200" />
@@ -720,15 +720,14 @@ export default function PostsClient({
                       void loadComments(selectedPost, null, true);
                     }
                   }}
-                  aria-label="Refresh posts"
-                  title="Refresh posts"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+                  aria-label="Refresh"
+                  title="Refresh"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
                 >
                   <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                 </button>
               </div>
             </div>
-            <p className="mb-3 text-xs text-[var(--muted)]">Posts and videos from your connected accounts.</p>
 
             <div className="grid gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
               <aside className="hidden self-start md:sticky md:top-2 md:block">
@@ -878,7 +877,7 @@ export default function PostsClient({
                         label={`More actions for ${post.platform} post`}
                         closeKey={JSON.stringify(filters)}
                         containerClassName="absolute right-2 top-2 z-20"
-                        triggerClassName="bg-white/90 text-slate-700 shadow-sm hover:bg-white"
+                        triggerClassName="bg-[var(--surface)]/90 text-[var(--foreground)] shadow-sm hover:bg-[var(--surface)]"
                       >
                         <a
                           role="menuitem"

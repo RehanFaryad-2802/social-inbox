@@ -149,15 +149,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const root = document.documentElement;
+    const previousTheme = root.dataset.theme;
+    const previousColorScheme = root.style.colorScheme;
     const applyTheme = () => {
       const resolved = theme === "system" ? (media.matches ? "dark" : "light") : theme;
-      document.documentElement.dataset.theme = resolved;
-      document.documentElement.style.colorScheme = theme === "system" ? "light dark" : theme;
+      root.dataset.theme = resolved;
+      root.style.colorScheme = theme === "system" ? "light dark" : theme;
     };
 
     applyTheme();
     if (theme === "system") media.addEventListener("change", applyTheme);
-    return () => media.removeEventListener("change", applyTheme);
+    return () => {
+      media.removeEventListener("change", applyTheme);
+      if (previousTheme === undefined) delete root.dataset.theme;
+      else root.dataset.theme = previousTheme;
+      root.style.colorScheme = previousColorScheme;
+    };
   }, [theme]);
 
   return (

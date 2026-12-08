@@ -158,8 +158,9 @@ export default function ProfilePage() {
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || `Could not disconnect ${platform}.`);
-      if (session?.user?.id) await clearClientCache(session.user.id);
+      setConnections((current) => current.filter((connection) => connection.platform !== platform));
       await loadConnections();
+      if (session?.user?.id) await clearClientCache(session.user.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `Could not disconnect ${platform}.`);
     } finally {
@@ -262,8 +263,7 @@ export default function ProfilePage() {
 
         {error && (
           <div role="alert" className="status-banner status-banner-error rounded-lg px-3 py-2 text-sm">
-            <p>Could not load your profile. Please try again.</p>
-            <ErrorDetails message={error} />
+            <p className="break-words">{error}</p>
           </div>
         )}
         <Suspense fallback={null}>
@@ -317,6 +317,7 @@ export default function ProfilePage() {
             ) : platforms.map((platform) => {
               const connection = connections.find((item) => item.platform === platform);
               const connected = connection?.connected ?? false;
+              const needsReconnect = connection?.status === "token_expired" || connection?.status === "no_page";
               return (
                 <div key={platform} className="flex min-w-0 items-center justify-between gap-3 py-4">
                   <div className="flex min-w-0 items-center gap-3">
@@ -339,31 +340,36 @@ export default function ProfilePage() {
                       )}
                     </div>
                   </div>
-                  {connected && connection?.status === "connected" ? (
-                    <button
-                      type="button"
-                      disabled={busy === platform}
-                      onClick={() => void disconnect(platform)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold disabled:opacity-50 sm:text-sm"
-                    >
-                      {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />}
-                      Disconnect
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy === platform}
-                      onClick={() => connect(platform)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:text-sm"
-                    >
-                      {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                      {connection?.status === "no_page"
-                        ? "Reconnect Facebook"
-                        : connection?.status === "token_expired"
-                          ? "Reconnect"
+                  <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                    {(needsReconnect || !connected) && (
+                      <button
+                        type="button"
+                        disabled={busy === platform}
+                        onClick={() => connect(platform)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:text-sm"
+                      >
+                        {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                        {needsReconnect
+                          ? connection?.status === "no_page" ? "Reconnect Facebook" : "Reconnect"
                           : "Connect"}
-                    </button>
-                  )}
+                      </button>
+                    )}
+                    {(connected || needsReconnect) && (
+                      <button
+                        type="button"
+                        disabled={busy === platform}
+                        onClick={() => {
+                          if (window.confirm(`Disconnect ${platform}? You can reconnect it later.`)) {
+                            void disconnect(platform);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold disabled:opacity-50 sm:text-sm"
+                      >
+                        {busy === platform ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />}
+                        Disconnect
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

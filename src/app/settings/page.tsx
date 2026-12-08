@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { Moon, Trash2 } from "lucide-react";
+import { LoaderCircle, Moon, Plus, Trash2, Unplug } from "lucide-react";
 import {
   defaultAppSettings,
   isAppSettings,
@@ -18,6 +18,7 @@ import {
 } from "@/lib/client-settings";
 import { clearClientCache } from "@/lib/client-cache";
 import { useTheme } from "@/components/theme-provider";
+import PlatformIcon from "@/components/platform-icon";
 import SectionPageHeader from "@/components/section-page-header";
 import NoticeInfo from "@/components/notice-info";
 import ErrorDetails from "@/components/error-details";
@@ -27,7 +28,9 @@ import type { ConnectionStatus, PlatformName } from "@/lib/platforms/types";
 
 type ConnectionSummary = {
   platform: PlatformName;
+  connected: boolean;
   status: ConnectionStatus;
+  accountName?: string;
   statusMessage?: string;
   error?: string;
 };
@@ -41,6 +44,7 @@ type SettingsResponse = {
 
 const selectClass =
   "mt-1 block w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--foreground)]";
+const connectionPlatforms: PlatformName[] = ["youtube", "facebook", "instagram", "tiktok", "gmail"];
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
@@ -56,6 +60,9 @@ export default function SettingsPage() {
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [connectionsError, setConnectionsError] = useState("");
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
+  const [connectionBusy, setConnectionBusy] = useState<PlatformName | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [aiConsentOpen, setAiConsentOpen] = useState(false);
   const [aiConsentError, setAiConsentError] = useState("");
   const [aiPreferenceMessage, setAiPreferenceMessage] = useState("");
@@ -88,6 +95,7 @@ export default function SettingsPage() {
       setLocalOnly(true);
       window.localStorage.setItem("social-inbox-settings-storage-available", "false");
       setError("");
+      setLastUpdated(Date.now());
       return;
     }
     if (!response.ok) throw new Error(result.error || "Could not load settings.");
@@ -100,6 +108,75 @@ export default function SettingsPage() {
     window.localStorage.setItem("social-inbox-avatar-style", result.settings.avatarStyle);
     window.dispatchEvent(new Event("social-inbox-avatar-style-change"));
     setError("");
+    setLastUpdated(Date.now());
+  }
+
+  async function refreshConnections() {
+    const response = await fetch("/api/connections", { cache: "no-store" });
+    const result = await response.json() as {
+      connections: ConnectionSummary[];
+      error?: string;
+    };
+    if (!response.ok) throw new Error(result.error || "Could not load connections.");
+    setConnections(result.connections);
+    setConnectionsError("");
+    setConnectionsLoaded(true);
+  }
+
+  async function refreshPage() {
+    setRefreshing(true);
+    setError("");
+    setConnectionsError("");
+    try {
+      await loadSettings();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not refresh settings.");
+      setRefreshing(false);
+      return;
+    }
+    try {
+      await refreshConnections();
+    } catch (cause) {
+      setConnectionsError(cause instanceof Error ? cause.message : "Could not refresh connections.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function disconnect(platform: PlatformName) {
+    setConnectionBusy(platform);
+    setConnectionsError("");
+    try {
+      const response = await fetch("/api/connections", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || `Could not disconnect ${platform}.`);
+      setConnections((current) => current.map((connection) => (
+        connection.platform === platform
+          ? { ...connection, connected: false, status: "not_connected", accountName: "" }
+          : connection
+      )));
+      if (userId) await clearClientCache(userId);
+      await refreshConnections();
+    } catch (cause) {
+      setConnectionsError(cause instanceof Error ? cause.message : `Could not disconnect ${platform}.`);
+    } finally {
+      setConnectionBusy(null);
+    }
+  }
+
+  function connect(platform: PlatformName) {
+    const routes: Record<PlatformName, string> = {
+      youtube: "/api/connect/google",
+      facebook: "/api/connect/facebook",
+      instagram: "/api/connect/facebook",
+      tiktok: "/api/connect/tiktok",
+      gmail: "/api/connect/google?platform=gmail",
+    };
+    window.location.assign(routes[platform]);
   }
 
   useEffect(() => {
@@ -111,6 +188,7 @@ export default function SettingsPage() {
         if (!active) return;
         if (syncedSettings) {
           setSettings(syncedSettings);
+          setLastUpdated(Date.now());
           setStorageAvailable(true);
           setLocalOnly(false);
           window.localStorage.setItem("social-inbox-settings-storage-available", "true");
@@ -126,6 +204,7 @@ export default function SettingsPage() {
         if (response.status === 503 || (response.ok && result.storageAvailable === false)) {
           const localSettings = userId ? readLocalSettings(userId) : null;
           setSettings(localSettings ?? result.settings ?? defaultAppSettings);
+          setLastUpdated(Date.now());
           setCacheStats({ items: 0, bytes: 0 });
           setStorageAvailable(false);
           setLocalOnly(true);
@@ -135,6 +214,7 @@ export default function SettingsPage() {
         }
         if (!response.ok) throw new Error(result.error || "Could not load settings.");
         setSettings(result.settings);
+        setLastUpdated(Date.now());
         setCacheStats(result.cacheStats);
         setStorageAvailable(true);
         setLocalOnly(false);
@@ -148,6 +228,7 @@ export default function SettingsPage() {
         const localSettings = userId ? readLocalSettings(userId) : null;
         if (localSettings) {
           setSettings(localSettings);
+          setLastUpdated(Date.now());
           setCacheStats({ items: 0, bytes: 0 });
           setStorageAvailable(false);
           setLocalOnly(true);
@@ -453,7 +534,12 @@ export default function SettingsPage() {
     if (status === "loading" || !error) {
       return (
         <main className="settings-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
-          <SectionPageHeader title="Settings" />
+          <SectionPageHeader
+            title="Settings"
+            lastUpdated={lastUpdated}
+            onRefresh={() => void refreshPage()}
+            refreshing={refreshing}
+          />
           <div className="grid min-h-[60vh] place-items-center text-sm text-[var(--muted)]"><Moon className="mr-2 h-4 w-4 animate-spin" />Loading settings...</div>
         </main>
       );
@@ -463,7 +549,12 @@ export default function SettingsPage() {
   if (!session) {
     return (
       <main className="settings-page min-h-[100dvh] bg-[var(--background)] pb-[calc(56px+env(safe-area-inset-bottom))] text-[var(--foreground)]">
-        <SectionPageHeader title="Settings" />
+        <SectionPageHeader
+          title="Settings"
+          lastUpdated={lastUpdated}
+          onRefresh={() => void refreshPage()}
+          refreshing={refreshing}
+        />
         <div className="grid min-h-[60vh] place-items-center px-4">Sign in to manage settings.</div>
       </main>
     );
@@ -818,12 +909,11 @@ export default function SettingsPage() {
               </div>
               {connectionsError && (
                 <div role="alert" className="status-banner status-banner-error mt-2 rounded-lg px-2 py-1 text-xs">
-                  <p>Could not load connections. Please try again.</p>
-                  <ErrorDetails message={connectionsError} />
+                  <p className="break-words">{connectionsError}</p>
                 </div>
               )}
-              <ul aria-label="Connection status" className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                {(["facebook", "instagram", "tiktok"] as const).map((platform) => {
+              <ul aria-label="Connection status" className="mt-3 divide-y divide-[var(--border)]">
+                {connectionPlatforms.map((platform) => {
                   const connection = connections.find((item) => item.platform === platform);
                   const label = !connectionsLoaded
                     ? "Checking..."
@@ -836,12 +926,49 @@ export default function SettingsPage() {
                         : connection?.status === "unavailable"
                           ? "Error"
                           : "Not connected";
+                  const needsReconnect = connection?.status === "token_expired" || connection?.status === "no_page";
                   return (
-                    <li key={platform} className="text-xs text-[var(--muted)]">
-                      <span className="capitalize">{platform}</span>: {label}
-                      {(connection?.error || connection?.statusMessage) && (
-                        <ErrorDetails message={connection.error || connection.statusMessage || ""} />
-                      )}
+                    <li key={platform} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <PlatformIcon platform={platform} />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold capitalize text-[var(--foreground)]">{platform}</p>
+                          <p className="text-xs text-[var(--muted)]">
+                            {connection?.status === "no_page" ? "Needs a Facebook Page" : connection?.status === "token_expired" ? "Connection expired" : connection?.accountName || label}
+                          </p>
+                          {(connection?.error || connection?.statusMessage) && (
+                            <ErrorDetails message={connection.error || connection.statusMessage || ""} />
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        {connectionsLoaded && connection && (needsReconnect || !connection.connected) && (
+                          <button
+                            type="button"
+                            disabled={connectionBusy === platform}
+                            onClick={() => connect(platform)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {connectionBusy === platform ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                            {needsReconnect ? "Reconnect" : "Connect"}
+                          </button>
+                        )}
+                        {connectionsLoaded && connection && (connection.connected || needsReconnect) && (
+                          <button
+                            type="button"
+                            disabled={connectionBusy === platform}
+                            onClick={() => {
+                              if (window.confirm(`Disconnect ${platform}? You can reconnect it later.`)) {
+                                void disconnect(platform);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--foreground)] disabled:opacity-50"
+                          >
+                            {connectionBusy === platform ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Unplug className="h-3.5 w-3.5" />}
+                            Disconnect
+                          </button>
+                        )}
+                      </div>
                     </li>
                   );
                 })}
