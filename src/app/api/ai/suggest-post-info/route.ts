@@ -202,8 +202,10 @@ export async function POST(request: Request) {
         status,
         providerLimited
           ? "The AI provider's quota is temporarily exhausted. Try again later."
+          : error.code === "provider_failed"
+            ? "The AI provider rejected the request. Check Details."
           : "The AI draft could not be created. Please try again.",
-        `AI provider error: ${error.code}.`,
+        error.providerDetail || `AI provider error: ${error.code}.`,
       );
     }
     return errorResponse(502, "The AI draft could not be created. Please try again.", "The configured provider request failed.");

@@ -29,6 +29,7 @@ export class AiProviderError extends Error {
   constructor(
     readonly code: "missing_key" | "invalid_provider" | "provider_failed" |
       "provider_timeout" | "free_limit" | "bad_response",
+    readonly providerDetail?: string,
   ) {
     super(code);
   }
@@ -283,6 +284,35 @@ async function readProviderPayload(response: Response): Promise<ProviderPayload>
   }
 }
 
+function sanitizeProviderDetail(value: string, apiKey: string) {
+  return (apiKey ? value.split(apiKey).join("[redacted]") : value)
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[redacted]")
+    .replace(/sk-ant-[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 320);
+}
+
+function providerFailureDetail(
+  response: Response,
+  payload: ProviderPayload,
+  config: AiProviderConfig,
+) {
+  const providerError = isRecord(payload?.error) ? payload.error : null;
+  const providerCode = providerError
+    ? [providerError.status, providerError.type, providerError.code]
+      .find((value): value is string => typeof value === "string")
+    : undefined;
+  const rawMessage = providerError && typeof providerError.message === "string"
+    ? providerError.message
+    : typeof payload?.message === "string"
+      ? payload.message
+      : "";
+  const message = sanitizeProviderDetail(rawMessage, config.apiKey);
+  const providerName = config.provider === "gemini" ? "Gemini" : "Anthropic";
+  return `${providerName} returned HTTP ${response.status}${providerCode ? ` (${providerCode})` : ""}${message ? `: ${message}` : "."}`;
+}
+
 function isQuotaFailure(status: number, payload: ProviderPayload) {
   if (status === 429) return true;
   if (!payload) return false;
@@ -376,13 +406,21 @@ async function requestProviderText(
       payload = await readProviderPayload(response);
       if (response.ok || !isQuotaFailure(response.status, payload)) break;
       if (attempt > 0) {
-        throw new AiProviderError(config.provider === "gemini" ? "free_limit" : "provider_failed");
+        throw new AiProviderError(
+          config.provider === "gemini" ? "free_limit" : "provider_failed",
+          providerFailureDetail(response, payload, config),
+        );
       }
       await new Promise((resolve) => setTimeout(resolve, 400));
     }
 
-    if (!response) throw new AiProviderError("provider_failed");
-    if (!response.ok) throw new AiProviderError("provider_failed");
+    if (!response) throw new AiProviderError("provider_failed", "The provider returned no response.");
+    if (!response.ok) {
+      throw new AiProviderError(
+        "provider_failed",
+        providerFailureDetail(response, payload, config),
+      );
+    }
     if (!payload) throw new AiProviderError("bad_response");
     const result = config.provider === "gemini"
       ? geminiText(payload)
@@ -391,8 +429,15 @@ async function requestProviderText(
     return { blocked: false, text: result.text };
   } catch (error) {
     if (error instanceof AiProviderError) throw error;
-    if (controller.signal.aborted) throw new AiProviderError("provider_timeout");
-    throw new AiProviderError("provider_failed");
+    if (controller.signal.aborted) {
+      throw new AiProviderError("provider_timeout", "The request exceeded the 15 second timeout.");
+    }
+    throw new AiProviderError(
+      "provider_failed",
+      error instanceof Error
+        ? sanitizeProviderDetail(error.message, config.apiKey)
+        : "The request failed before a provider response was received.",
+    );
   } finally {
     clearTimeout(timeout);
   }

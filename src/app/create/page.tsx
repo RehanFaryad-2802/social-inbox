@@ -58,6 +58,13 @@ type CreateForm = {
   };
 };
 
+type UploadState = {
+  status: "idle" | "pending" | "uploading" | "uploaded" | "failed";
+  progress: number;
+  path?: string;
+  error?: string;
+};
+
 type MediaItem = {
   id: string;
   file: File;
@@ -66,6 +73,8 @@ type MediaItem = {
   width: number | null;
   height: number | null;
   duration: number | null;
+  metadataReady: boolean;
+  upload: UploadState;
 };
 
 type Connection = {
@@ -448,7 +457,9 @@ export default function CreatePostPage() {
   const mediaUrls = useRef<string[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const thumbnailInput = useRef<HTMLInputElement>(null);
+  const thumbnailRef = useRef<File | null>(null);
   const [thumbnail, setThumbnail] = useState<File | null>(null);
+  const [thumbnailUpload, setThumbnailUpload] = useState<UploadState>({ status: "idle", progress: 0 });
   const [dragging, setDragging] = useState(false);
   const [mediaError, setMediaError] = useState("");
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -477,8 +488,8 @@ export default function CreatePostPage() {
   const [detailsOpen, setDetailsOpen] = useState<Partial<Record<CreatePlatform, boolean>>>({});
   const [dryRun, setDryRun] = useState(false);
   const [publishSettingsError, setPublishSettingsError] = useState("");
-  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   const [jobId, setJobId] = useState<string | null>(null);
+  const [jobDryRun, setJobDryRun] = useState<boolean | null>(null);
   const [jobError, setJobError] = useState("");
   const [jobReconnectUrl, setJobReconnectUrl] = useState("");
   const [pollAgain, setPollAgain] = useState(0);
@@ -710,6 +721,7 @@ export default function CreatePostPage() {
           cache: "no-store",
         });
         const result = await response.json() as {
+          dryRun?: boolean;
           targets?: Array<{
             id: string;
             platform: CreatePlatform;
@@ -723,6 +735,7 @@ export default function CreatePostPage() {
         };
         if (!response.ok) throw new Error(result.error || "Could not refresh publish status.");
         if (!active) return;
+        if (typeof result.dryRun === "boolean") setJobDryRun(result.dryRun);
         const targets = result.targets ?? [];
         const nextResults: Partial<Record<CreatePlatform, PlatformResult>> = {};
         for (const target of targets) {
@@ -785,8 +798,18 @@ export default function CreatePostPage() {
   }, [jobId, pollAgain]);
 
   function clearPublishStateForDraft() {
-    if (Object.values(results).some((result) => result?.status === "scheduled")) return;
+    const hasUnfinishedJob = jobId && (
+      Object.keys(results).length === 0 ||
+      Object.values(results).some((result) =>
+        result?.status === "scheduled" ||
+        result?.status === "waiting" ||
+        result?.status === "uploading" ||
+        result?.status === "processing",
+      )
+    );
+    if (hasUnfinishedJob) return;
     setJobId(null);
+    setJobDryRun(null);
     setResults({});
     try {
       window.localStorage.removeItem(activeJobStorageKey);
@@ -828,9 +851,9 @@ export default function CreatePostPage() {
     });
   }
 
-  async function inspectFile(file: File, type: MediaItem["type"]): Promise<MediaItem> {
+  function createMediaItem(file: File, type: MediaItem["type"]): MediaItem {
     const url = URL.createObjectURL(file);
-    const item: MediaItem = {
+    return {
       id: crypto.randomUUID(),
       file,
       url,
@@ -838,36 +861,100 @@ export default function CreatePostPage() {
       width: null,
       height: null,
       duration: null,
+      metadataReady: false,
+      upload: { status: "pending", progress: 0 },
     };
-    if (type === "image") {
-      await new Promise<void>((resolve) => {
-        const image = new window.Image();
-        image.onload = () => {
-          item.width = image.naturalWidth;
-          item.height = image.naturalHeight;
-          resolve();
-        };
-        image.onerror = () => resolve();
-        image.src = url;
-      });
-    } else {
-      await new Promise<void>((resolve) => {
-        const video = document.createElement("video");
-        video.preload = "metadata";
-        video.onloadedmetadata = () => {
-          item.width = video.videoWidth;
-          item.height = video.videoHeight;
-          item.duration = video.duration;
-          resolve();
-        };
-        video.onerror = () => resolve();
-        video.src = url;
-      });
-    }
-    return item;
   }
 
-  async function handleFiles(fileList: FileList | File[]) {
+  function inspectFile(item: MediaItem) {
+    const updateMetadata = (metadata: Pick<MediaItem, "width" | "height" | "duration">) => {
+      setMedia((current) => current.map((mediaItem) =>
+        mediaItem.id === item.id
+          ? { ...mediaItem, ...metadata, metadataReady: true }
+          : mediaItem,
+      ));
+    };
+    if (item.type === "image") {
+      const image = new window.Image();
+      image.onload = () => updateMetadata({
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        duration: null,
+      });
+      image.onerror = () => updateMetadata({ width: null, height: null, duration: null });
+      image.src = item.url;
+    } else {
+      const video = document.createElement("video");
+      video.preload = "metadata";
+      video.onloadedmetadata = () => updateMetadata({
+        width: video.videoWidth,
+        height: video.videoHeight,
+        duration: Number.isFinite(video.duration) ? video.duration : null,
+      });
+      video.onerror = () => updateMetadata({ width: null, height: null, duration: null });
+      video.src = item.url;
+    }
+  }
+
+  async function uploadMediaItem(item: MediaItem) {
+    setMedia((current) => current.map((mediaItem) =>
+      mediaItem.id === item.id
+        ? { ...mediaItem, upload: { status: "uploading", progress: 0 } }
+        : mediaItem,
+    ));
+    try {
+      const contentType = item.type === "video" ? videoMimeFor(item.file) : imageMimeFor(item.file);
+      const path = await uploadToSignedUrl(item.file, contentType, "media", (progress) => {
+        setMedia((current) => current.map((mediaItem) =>
+          mediaItem.id === item.id
+            ? { ...mediaItem, upload: { ...mediaItem.upload, status: "uploading", progress } }
+            : mediaItem,
+        ));
+      });
+      setMedia((current) => current.map((mediaItem) =>
+        mediaItem.id === item.id
+          ? { ...mediaItem, upload: { status: "uploaded", progress: 100, path } }
+          : mediaItem,
+      ));
+    } catch (error) {
+      setMedia((current) => current.map((mediaItem) =>
+        mediaItem.id === item.id
+          ? {
+              ...mediaItem,
+              upload: {
+                status: "failed",
+                progress: mediaItem.upload.progress,
+                error: error instanceof Error ? error.message : "The private media upload failed.",
+              },
+            }
+          : mediaItem,
+      ));
+    }
+  }
+
+  async function uploadThumbnail(file: File) {
+    setThumbnailUpload({ status: "uploading", progress: 0 });
+    try {
+      const path = await uploadToSignedUrl(file, imageMimeFor(file), "thumbnail", (progress) => {
+        if (thumbnailRef.current === file) {
+          setThumbnailUpload({ status: "uploading", progress });
+        }
+      });
+      if (thumbnailRef.current === file) {
+        setThumbnailUpload({ status: "uploaded", progress: 100, path });
+      }
+    } catch (error) {
+      if (thumbnailRef.current === file) {
+        setThumbnailUpload({
+          status: "failed",
+          progress: 0,
+          error: error instanceof Error ? error.message : "The thumbnail upload failed.",
+        });
+      }
+    }
+  }
+
+  function handleFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
     setMediaError("");
     if (files.length === 0) return;
@@ -901,9 +988,9 @@ export default function CreatePostPage() {
       return;
     }
 
-    const prepared = await Promise.all(files.map((file) =>
-      inspectFile(file, videos.length ? "video" : "image"),
-    ));
+    const prepared = files.map((file) =>
+      createMediaItem(file, videos.length ? "video" : "image"),
+    );
     const nextMedia = appendImages ? [...media, ...prepared] : prepared;
     const retainedUrls = new Set(nextMedia.map((item) => item.url));
     mediaUrls.current
@@ -911,10 +998,15 @@ export default function CreatePostPage() {
       .forEach((url) => URL.revokeObjectURL(url));
     mediaUrls.current = nextMedia.map((item) => item.url);
     setMedia(nextMedia);
+    prepared.forEach((item) => {
+      void uploadMediaItem(item);
+      inspectFile(item);
+    });
+    thumbnailRef.current = null;
     setThumbnail(null);
+    setThumbnailUpload({ status: "idle", progress: 0 });
     clearPublishStateForDraft();
     setJobError("");
-    setUploadProgress({});
   }
 
   function removeMedia(index: number) {
@@ -922,8 +1014,37 @@ export default function CreatePostPage() {
     if (removed) URL.revokeObjectURL(removed.url);
     mediaUrls.current = mediaUrls.current.filter((url) => url !== removed?.url);
     setMedia((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    if (removed?.type === "video") {
+      thumbnailRef.current = null;
+      setThumbnail(null);
+      setThumbnailUpload({ status: "idle", progress: 0 });
+    }
     clearPublishStateForDraft();
-    setUploadProgress({});
+  }
+
+  function clearPostFields() {
+    const notes = form.common.notes;
+    mediaUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    mediaUrls.current = [];
+    thumbnailRef.current = null;
+    setMedia([]);
+    setThumbnail(null);
+    setThumbnailUpload({ status: "idle", progress: 0 });
+    setForm({
+      ...initialForm,
+      common: { ...initialForm.common, notes },
+    });
+    setSelected({ youtube: false, facebook: false, instagram: false, tiktok: false });
+    setPreviewPlatform(null);
+    setAiTarget("youtube");
+    setAiError("");
+    setUndoForm(null);
+    setMediaError("");
+    setConfirmOpen(false);
+    setSettingsPlatform(null);
+    if (fileInput.current) fileInput.current.value = "";
+    if (thumbnailInput.current) thumbnailInput.current.value = "";
+    clearPublishStateForDraft();
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
@@ -1071,14 +1192,19 @@ export default function CreatePostPage() {
       if (photos.some((item) =>
         !supportsImageMimeType(platform, imageMimeFor(item.file)) ||
         item.file.size > (createPlatforms.instagram.limits.photoBytes ?? 0) ||
-        (item.width !== null && item.height !== null &&
-          (item.width / item.height < 0.8 || item.width / item.height > 1.91)),
+        (item.metadataReady && (
+          item.width === null ||
+          item.height === null ||
+          item.width / item.height < 0.8 ||
+          item.width / item.height > 1.91
+        )),
       ) && mediaType === "images") {
         errors.push("Instagram images must be JPEG, no larger than 8 MB, and have an aspect ratio between 4:5 and 1.91:1.");
       }
       const video = media.find((item) => item.type === "video");
       if (video && (
         video.file.size > (createPlatforms.instagram.limits.videoBytes ?? 0) ||
+        (video.metadataReady && video.duration === null) ||
         (video.duration !== null && (video.duration < 3 || video.duration > 900))
       )) {
         errors.push("Instagram Reels must be between 3 seconds and 15 minutes, and no larger than 300 MB.");
@@ -1102,6 +1228,7 @@ export default function CreatePostPage() {
       const video = media.find((item) => item.type === "video");
       if (video && (
         video.file.size > (createPlatforms.tiktok.limits.videoBytes ?? 0) ||
+        (video.metadataReady && video.duration === null) ||
         (video.duration !== null && tiktokCreatorInfo?.maxVideoPostDurationSeconds !== null &&
           tiktokCreatorInfo?.maxVideoPostDurationSeconds !== undefined &&
           video.duration > tiktokCreatorInfo.maxVideoPostDurationSeconds)
@@ -1125,6 +1252,10 @@ export default function CreatePostPage() {
   const canPublish = selectedPlatforms.length > 0 &&
     !publishing &&
     !jobId &&
+    media.every((item) =>
+      item.metadataReady && item.upload.status === "uploaded" && Boolean(item.upload.path),
+    ) &&
+    (!thumbnail || (thumbnailUpload.status === "uploaded" && Boolean(thumbnailUpload.path))) &&
     selectedPlatforms.every((platform) => (validationByPlatform[platform] ?? []).length === 0);
   const reviewPlatforms = createPlatformNames.filter((platform) =>
     selectedPlatforms.includes(platform) || Boolean(results[platform]?.targetId),
@@ -1132,6 +1263,16 @@ export default function CreatePostPage() {
   const allSelectedScheduled = selectedPlatforms.length > 0 &&
     selectedPlatforms.every((platform) => Boolean(form.schedule[platform]));
   const someSelectedScheduled = selectedPlatforms.some((platform) => Boolean(form.schedule[platform]));
+  const activePublishInProgress = Object.values(results).some((result) =>
+    result?.status === "waiting" ||
+    result?.status === "uploading" ||
+    result?.status === "processing",
+  );
+  const mediaUploadInProgress = media.some((item) =>
+    !item.metadataReady || item.upload.status === "pending" || item.upload.status === "uploading",
+  ) || Boolean(thumbnail && (
+    thumbnailUpload.status === "pending" || thumbnailUpload.status === "uploading"
+  ));
 
   async function confirmPublish() {
     setConfirmOpen(false);
@@ -1149,28 +1290,21 @@ export default function CreatePostPage() {
         duration: number | null;
       }> = [];
       for (const item of media) {
-        const contentType = item.type === "video" ? videoMimeFor(item.file) : imageMimeFor(item.file);
-        const path = await uploadToSignedUrl(
-          item.file,
-          contentType,
-          "media",
-          (progress) => setUploadProgress((current) => ({ ...current, [item.id]: progress })),
-        );
+        if (item.upload.status !== "uploaded" || !item.upload.path) {
+          throw new Error(`Wait for ${item.file.name} to finish uploading before publishing.`);
+        }
         uploads.push({
-          path,
+          path: item.upload.path,
           width: item.width,
           height: item.height,
           duration: item.duration,
         });
       }
       if (thumbnail) {
-        const path = await uploadToSignedUrl(
-          thumbnail,
-          imageMimeFor(thumbnail),
-          "thumbnail",
-          (progress) => setUploadProgress((current) => ({ ...current, thumbnail: progress })),
-        );
-        uploads.push({ path, width: null, height: null, duration: null });
+        if (thumbnailUpload.status !== "uploaded" || !thumbnailUpload.path) {
+          throw new Error("Wait for the thumbnail to finish uploading before publishing.");
+        }
+        uploads.push({ path: thumbnailUpload.path, width: null, height: null, duration: null });
       }
 
       const targets = selectedPlatforms.map((platform) => {
@@ -1250,6 +1384,7 @@ export default function CreatePostPage() {
       }
 
       setJobId(created.jobId);
+      setJobDryRun(created.dryRun === true);
       try {
         window.localStorage.setItem(activeJobStorageKey, created.jobId);
       } catch (error) {
@@ -1617,6 +1752,9 @@ export default function CreatePostPage() {
                   } else {
                     setMediaError("");
                     setThumbnail(file);
+                    thumbnailRef.current = file;
+                    if (file) void uploadThumbnail(file);
+                    else setThumbnailUpload({ status: "idle", progress: 0 });
                   }
                   event.target.value = "";
                 }}
@@ -1625,10 +1763,29 @@ export default function CreatePostPage() {
               <button type="button" onClick={() => thumbnailInput.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                 <ImagePlus className="h-4 w-4" /> {thumbnail ? thumbnail.name : "Choose JPEG/PNG thumbnail"}
               </button>
-              {uploadProgress.thumbnail !== undefined && publishing && (
-                <p className="mt-1 text-[11px] text-[var(--muted)]" role="status">
-                  Uploading thumbnail to private storage: {uploadProgress.thumbnail}%
+              {thumbnail && thumbnailUpload.status === "uploading" && (
+                <div className="mt-2" role="status" aria-label="Uploading thumbnail to private storage">
+                  <div className="mb-1 flex justify-between text-[11px] text-[var(--muted)]">
+                    <span>Uploading thumbnail to private storage</span>
+                    <span>{thumbnailUpload.progress}%</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                    <div className="h-full bg-emerald-600 transition-[width]" style={{ width: `${thumbnailUpload.progress}%` }} />
+                  </div>
+                </div>
+              )}
+              {thumbnail && thumbnailUpload.status === "uploaded" && (
+                <p role="status" className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                  Saved privately. It will not be sent to YouTube until you publish.
                 </p>
+              )}
+              {thumbnail && thumbnailUpload.status === "failed" && (
+                <div className="mt-1 text-[11px] text-rose-700 dark:text-rose-300">
+                  <p role="alert">{thumbnailUpload.error}</p>
+                  <button type="button" onClick={() => void uploadThumbnail(thumbnail)} className="mt-1 font-semibold underline underline-offset-2">
+                    Retry thumbnail upload
+                  </button>
+                </div>
               )}
               <p className="mt-1 text-[11px] text-[var(--muted)]">Up to {formatBytes(form.youtube.category === "30" ? createPlatforms.youtube.limits.movieThumbnailBytes ?? 0 : createPlatforms.youtube.limits.thumbnailBytes ?? 0)}.</p>
             </div>
@@ -1794,25 +1951,55 @@ export default function CreatePostPage() {
             <h1 className="text-2xl font-bold">Create post</h1>
             <p className="mt-1 text-sm text-[var(--muted)]">Prepare one post for your connected platforms.</p>
           </div>
-          <Link href="/profile#profile-connections" className="text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
-            Manage connections
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={clearPostFields}
+              disabled={publishing || activePublishInProgress}
+              title="Clear every post field and media file, but keep Topic or notes for AI"
+              className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Clear all fields (keep AI notes)
+            </button>
+            <Link href="/profile#profile-connections" className="text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
+              Manage connections
+            </Link>
+          </div>
         </header>
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
           <section className="space-y-4">
+            <section className="app-card p-4 sm:p-5" aria-labelledby="ai-notes-heading">
+              <h2 id="ai-notes-heading" className="sr-only">Topic or notes for AI</h2>
+              <label className="block">
+                <InfoLabel counter={`${form.common.notes.length}/300`}>Topic or notes for AI</InfoLabel>
+                <textarea
+                  id="ai-notes-input"
+                  value={form.common.notes}
+                  maxLength={300}
+                  onChange={(event) => patchForm((current) => ({ ...current, common: { ...current.common, notes: event.target.value } }))}
+                  rows={3}
+                  className={textFieldClass}
+                  placeholder="Add factual context to guide suggestions."
+                />
+                <span className="mt-1 block text-[11px] text-[var(--muted)]">AI receives these notes and your common text, never the media file.</span>
+              </label>
+            </section>
+
             <section className="app-card p-4 sm:p-5" aria-labelledby="create-media-heading">
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
                   <h2 id="create-media-heading" className="font-semibold">Media</h2>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">Optional. Add a video, images, or publish text only.</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">Optional. Files upload immediately to private app storage; nothing goes to social platforms until you publish.</p>
                 </div>
                 {media.length > 0 && (
                   <button type="button" onClick={() => {
                     mediaUrls.current.forEach((url) => URL.revokeObjectURL(url));
                     mediaUrls.current = [];
                     setMedia([]);
+                    thumbnailRef.current = null;
                     setThumbnail(null);
+                    setThumbnailUpload({ status: "idle", progress: 0 });
                     clearPublishStateForDraft();
                   }} className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)]">
                     Remove all
@@ -1866,15 +2053,33 @@ export default function CreatePostPage() {
                             {item.type === "video" ? ` · ${formatDuration(item.duration)}` : ""}
                           </p>
                         </div>
-                        {uploadProgress[item.id] !== undefined && publishing && (
-                          <div className="px-2.5 pb-2.5" role="status" aria-label={`Uploading ${item.file.name}`}>
+                        {item.upload.status === "uploading" && (
+                          <div className="px-2.5 pb-2.5" role="status" aria-label={`Uploading ${item.file.name} to private storage`}>
                             <div className="mb-1 flex justify-between text-[11px] text-[var(--muted)]">
                               <span>Uploading to private storage</span>
-                              <span>{uploadProgress[item.id]}%</span>
+                              <span>{item.upload.progress}%</span>
                             </div>
                             <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
-                              <div className="h-full bg-emerald-600 transition-[width]" style={{ width: `${uploadProgress[item.id]}%` }} />
+                              <div className="h-full bg-emerald-600 transition-[width]" style={{ width: `${item.upload.progress}%` }} />
                             </div>
+                          </div>
+                        )}
+                        {item.upload.status === "uploaded" && (
+                          <p role="status" className="px-2.5 pb-2.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                            Saved privately. It will not be posted until you publish.
+                          </p>
+                        )}
+                        {item.upload.status === "pending" && (
+                          <p role="status" className="px-2.5 pb-2.5 text-[11px] text-[var(--muted)]">
+                            Preparing private upload...
+                          </p>
+                        )}
+                        {item.upload.status === "failed" && (
+                          <div className="px-2.5 pb-2.5 text-[11px] text-rose-700 dark:text-rose-300">
+                            <p role="alert">{item.upload.error}</p>
+                            <button type="button" onClick={() => void uploadMediaItem(item)} className="mt-1 font-semibold underline underline-offset-2">
+                              Retry upload
+                            </button>
                           </div>
                         )}
                         <button type="button" aria-label={`Remove ${item.file.name}`} onClick={() => removeMedia(index)} className="rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]">
@@ -1905,18 +2110,6 @@ export default function CreatePostPage() {
               {renderCommonField("title", "Title")}
               {renderCommonField("description", "Description")}
               {renderCommonField("tags", "Tags")}
-              <label className="block">
-                <InfoLabel counter={`${form.common.notes.length}/300`}>Topic or notes for AI</InfoLabel>
-                <textarea
-                  value={form.common.notes}
-                  maxLength={300}
-                  onChange={(event) => patchForm((current) => ({ ...current, common: { ...current.common, notes: event.target.value } }))}
-                  rows={2}
-                  className={textFieldClass}
-                  placeholder="Add factual context to guide suggestions."
-                />
-                <span className="mt-1 block text-[11px] text-[var(--muted)]">AI receives these notes and your common text, never the media file.</span>
-              </label>
               <label className="block max-w-xs">
                 <InfoLabel>AI target platform</InfoLabel>
                 <select value={aiTarget} onChange={(event) => setAiTarget(event.target.value as CreatePlatform)} className={textFieldClass}>
@@ -2112,7 +2305,11 @@ export default function CreatePostPage() {
               <div className="mt-3 rounded-lg bg-[var(--surface-muted)] p-3 text-sm">
                 <p className="font-semibold">{form.common.title || "Untitled post"}</p>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  {media.length === 0 ? "Text only" : `${media.length} ${mediaType === "video" ? "video" : `image${media.length === 1 ? "" : "s"}`}`}
+                  {jobId
+                    ? "Saved publishing job"
+                    : media.length === 0
+                      ? "Text only"
+                      : `${media.length} ${mediaType === "video" ? "video" : `image${media.length === 1 ? "" : "s"}`}`}
                   {" · "}
                   {reviewPlatforms.length ? reviewPlatforms.map((platform) => createPlatforms[platform].name).join(", ") : "No platforms selected"}
                 </p>
@@ -2161,6 +2358,22 @@ export default function CreatePostPage() {
                             {result.message || "Published privately. Saved as Only me."}
                           </p>
                         )}
+                        {jobDryRun === false &&
+                          (result.status === "published" || result.status === "published_privately") && (
+                            <div className="mt-3 rounded-lg bg-[var(--surface-muted)] p-3">
+                              <p className="text-xs text-[var(--muted)]">
+                                {officialExtraSettings[platform].description}
+                              </p>
+                              <a
+                                href={officialExtraSettings[platform].href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-2 inline-flex text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300"
+                              >
+                                Open {officialExtraSettings[platform].label} for extra options
+                              </a>
+                            </div>
+                          )}
                         {result.status === "failed" && (
                           <div className="mt-2 space-y-2 text-xs">
                             <p role="alert" className="text-rose-700 dark:text-rose-300">
@@ -2213,8 +2426,13 @@ export default function CreatePostPage() {
               <p className="mt-2 text-center text-[11px] text-[var(--muted)]">
                 {dryRun
                   ? "Mock adapters wait 2 seconds per platform. No post is sent to social platforms."
-                  : "Media uploads directly to private storage. Publishing starts only after confirmation."}
+                  : "Media is uploaded privately as soon as it is selected. Publishing starts only after confirmation."}
               </p>
+              {mediaUploadInProgress && (
+                <p role="status" className="mt-2 text-center text-xs text-[var(--muted)]">
+                  Preparing and uploading media to private app storage. Publish will be available when both finish.
+                </p>
+              )}
               {!connectionsLoaded && <p role="status" className="mt-2 text-center text-xs text-[var(--muted)]">Checking connected accounts...</p>}
             </section>
           </aside>
@@ -2259,20 +2477,6 @@ export default function CreatePostPage() {
                 </p>
               )}
               {renderPlatformSettings(settingsPlatform)}
-              <section className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
-                <h3 className="text-sm font-semibold">More options on the official platform</h3>
-                <p className="mt-1 text-sm text-[var(--muted)]">
-                  {officialExtraSettings[settingsPlatform].description}
-                </p>
-                <a
-                  href={officialExtraSettings[settingsPlatform].href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex text-sm font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300"
-                >
-                  Open {officialExtraSettings[settingsPlatform].label}
-                </a>
-              </section>
             </div>
             <footer className="flex justify-end border-t border-[var(--border)] px-4 py-3 sm:px-6">
               <button

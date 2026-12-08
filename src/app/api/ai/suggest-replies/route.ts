@@ -213,7 +213,7 @@ function providerErrorResponse(error: AiProviderError, startedAt: number) {
       startedAt,
       429,
       "The AI provider's quota is temporarily exhausted. Try again later.",
-      "Gemini returned a quota or rate-limit response after one retry.",
+      error.providerDetail || "Gemini returned a quota or rate-limit response after one retry.",
     );
   }
   if (error.code === "bad_response") {
@@ -238,8 +238,8 @@ function providerErrorResponse(error: AiProviderError, startedAt: number) {
     error.code,
     startedAt,
     502,
-    "Suggestions could not be created right now. Please try again.",
-    "The configured provider request failed.",
+    "The AI provider rejected the request. Check Details.",
+    error.providerDetail || "The configured provider request failed.",
   );
 }
 
