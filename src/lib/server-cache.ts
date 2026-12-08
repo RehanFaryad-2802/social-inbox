@@ -35,7 +35,7 @@ export async function getCachePreferences(userId: string) {
 export async function readCachedItems<T>(
   userId: string,
   entity: CacheEntity,
-  options: { platform?: PlatformName; limit?: number; parentId?: string } = {},
+  options: { platform?: PlatformName; limit?: number; parentId?: string; itemId?: string } = {},
 ) {
   const preferences = await getCachePreferences(userId);
   if (!preferences.enabled) return [];
@@ -49,6 +49,7 @@ export async function readCachedItems<T>(
     .order("sort_time", { ascending: false });
   if (options.platform) query = query.eq("platform", options.platform);
   if (options.parentId) query = query.eq("parent_id", options.parentId);
+  if (options.itemId) query = query.eq("item_id", options.itemId);
   if (options.limit) query = query.limit(options.limit);
 
   const { data, error } = await query;
@@ -94,6 +95,23 @@ export async function writeCachedItems<T>(
     .from("social_inbox_cache_items")
     .upsert(rows, { onConflict: "user_id,platform,entity_type,item_id" });
   if (error) throw new Error(`Could not save cached ${entity}. (${error.message})`);
+}
+
+export async function deleteCachedItems(
+  userId: string,
+  platform: PlatformName,
+  entity: CacheEntity,
+  itemIds: string[],
+) {
+  if (itemIds.length === 0) return;
+  const { error } = await getSupabaseAdmin()
+    .from("social_inbox_cache_items")
+    .delete()
+    .eq("user_id", userId)
+    .eq("platform", platform)
+    .eq("entity_type", entity)
+    .in("item_id", itemIds);
+  if (error) throw new Error(`Could not delete cached ${entity}. (${error.message})`);
 }
 
 export async function writeCacheSync(

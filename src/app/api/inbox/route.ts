@@ -24,6 +24,12 @@ import { getConversationKey } from "@/lib/platforms/conversation-key";
 import { isCacheSchemaMissing } from "@/lib/app-settings";
 import { getNoticeById, type NoticeId } from "@/lib/notices";
 import {
+  fetchGmailMessagesWithHistory,
+  getGmailCooldown,
+  GmailQuotaError,
+} from "@/lib/platforms/gmail";
+import {
+  deleteCachedItems,
   readCacheSync,
   readCachedItems,
   writeCachedItems,
@@ -33,6 +39,7 @@ import {
 type PlatformError = {
   platform: PlatformName;
   message: string;
+  details?: string;
   status?: number;
   code?: number;
   kind?: "notice";
@@ -80,6 +87,132 @@ async function fetchWithNotifications(
     console.error(`Could not save ${platform} notifications:`, error);
   }
   return messages;
+}
+
+const gmailSyncs = new Map<string, Promise<InboxMessage[]>>();
+const gmailBusyNotice = "Gmail is busy. Showing saved mail. Try again in a minute.";
+
+function parseGmailHistoryCursor(cursor: string | null) {
+  if (!cursor) return {} as Record<string, string>;
+  try {
+    const parsed: unknown = JSON.parse(cursor);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {} as Record<string, string>;
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  } catch {
+    return {} as Record<string, string>;
+  }
+}
+
+function syncGmailInbox(
+  userId: string,
+  accounts: Awaited<ReturnType<typeof getAccounts>>,
+  force = false,
+) {
+  const active = gmailSyncs.get(userId);
+  if (active) return active;
+
+  const sync = (async () => {
+    const [syncRows, previousRows] = await Promise.all([
+      readCacheSync(userId, "dms"),
+      readCachedItems<InboxMessage>(userId, "dms", { platform: "gmail", limit: 1_000 }),
+    ]);
+    const gmailSync = syncRows.find((row) => row.platform === "gmail");
+    if (
+      !force &&
+      gmailSync?.lastSyncedAt &&
+      Date.now() - Date.parse(gmailSync.lastSyncedAt) < 5 * 60_000
+    ) {
+      return previousRows.map((row) => row.item.data);
+    }
+
+    const historyByAccount = parseGmailHistoryCursor(gmailSync?.cursor ?? null);
+    const previousById = new Map(previousRows.map((row) => [row.item.id, row.item.data]));
+    let syncedMessages: InboxMessage[] = [];
+    for (const account of accounts) {
+      const result = await fetchGmailMessagesWithHistory(
+        account,
+        historyByAccount[account.providerAccountId] ?? null,
+      );
+      try {
+        await fetchNotifications(userId, result.messages);
+      } catch (error) {
+        console.error("Could not save Gmail notifications:", error);
+      }
+
+      const currentMessages = result.messages.map((message) => {
+        const previous = previousById.get(message.id);
+        return previous &&
+          previous.gmailHistoryId === message.gmailHistoryId &&
+          previous.replies
+          ? { ...message, replies: previous.replies }
+          : message;
+      });
+      syncedMessages = [...syncedMessages, ...currentMessages];
+      let removedIds = result.removedThreadIds.map(
+        (threadId) => `${account.providerAccountId}:${threadId}`,
+      );
+      if (removedIds.length > 0) {
+        const { data: completedThreads, error } = await getSupabaseAdmin()
+          .from("inbox_message_state")
+          .select("message_id,is_done")
+          .eq("user_id", userId)
+          .eq("platform", "gmail")
+          .in("message_id", removedIds);
+        if (error) throw new Error(`Could not load Gmail done status. (${error.message})`);
+        const doneIds = new Set(
+          (completedThreads ?? [])
+            .filter((state) => state.is_done)
+            .map((state) => state.message_id),
+        );
+        removedIds = removedIds.filter((id) => !doneIds.has(id));
+      }
+      await Promise.all([
+        writeCachedItems(
+          userId,
+          "gmail",
+          "dms",
+          currentMessages.map((message) => ({
+            id: message.id,
+            sortTime: message.time,
+            data: message,
+          })),
+        ),
+        deleteCachedItems(
+          userId,
+          "gmail",
+          "dms",
+          removedIds,
+        ),
+      ]);
+      if (result.historyId) historyByAccount[account.providerAccountId] = result.historyId;
+      else delete historyByAccount[account.providerAccountId];
+    }
+    await writeCacheSync(
+      userId,
+      "gmail",
+      "dms",
+      Object.keys(historyByAccount).length > 0 ? JSON.stringify(historyByAccount) : null,
+    );
+    const updatedRows = await readCachedItems<InboxMessage>(
+      userId,
+      "dms",
+      { platform: "gmail", limit: 1_000 },
+    );
+    return updatedRows.length > 0 || previousRows.length > 0
+      ? updatedRows.map((row) => row.item.data)
+      : syncedMessages;
+  })();
+  const shared = sync.finally(() => {
+    if (gmailSyncs.get(userId) === shared) gmailSyncs.delete(userId);
+  });
+  gmailSyncs.set(userId, shared);
+  return shared;
 }
 
 const jobs: Array<{
@@ -252,24 +385,7 @@ async function refreshInboxCache(userId: string, commentsOnly: boolean) {
     if (platform === "gmail") {
       if (commentsOnly) return;
       try {
-        const dms = (
-          await Promise.all(
-            accounts.map((account) =>
-              fetchWithNotifications(userId, "gmail", () => platforms.gmail.fetchMessages(account)),
-            ),
-          )
-        ).flat();
-        await writeCachedItems(
-          userId,
-          "gmail",
-          "dms",
-          dms.map((message) => ({
-            id: message.id,
-            sortTime: message.time,
-            data: message,
-          })),
-        );
-        await writeCacheSync(userId, "gmail", "dms", null);
+        await syncGmailInbox(userId, accounts);
       } catch (error) {
         console.error("Background Gmail inbox refresh failed:", error);
         for (const account of accounts) await markExpiredToken("gmail", account, error);
@@ -469,12 +585,14 @@ export async function GET(request: Request) {
 
   if (!forceRefresh) {
     try {
-      const [commentRows, dmRows, commentSync, dmSync] = await Promise.all([
+      const [commentRows, initialDmRows, commentSync, initialDmSync] = await Promise.all([
         readCachedItems<InboxMessage>(userId, "comments", { limit: summaryOnly ? undefined : 1_000 }),
         commentsOnly ? Promise.resolve([]) : readCachedItems<InboxMessage>(userId, "dms", { limit: summaryOnly ? undefined : 1_000 }),
         readCacheSync(userId, "comments"),
         commentsOnly ? Promise.resolve([]) : readCacheSync(userId, "dms"),
       ]);
+      let dmRows = initialDmRows;
+      let dmSync = initialDmSync;
       const connectedFromCache = [...new Set([
         ...commentSync.map((row) => row.platform),
         ...(!commentsOnly
@@ -496,7 +614,31 @@ export async function GET(request: Request) {
           (commentsOnly || hasDmSyncForConnectedPlatforms) &&
           !gmailNeedsInitialSync;
       if (hasEnoughSync) {
-        const cachedErrors = (Object.entries(platformStatuses) as [PlatformName, PlatformStatus][])
+        let gmailRefreshError: unknown;
+        const gmailSyncRow = dmSync.find((row) => row.platform === "gmail");
+        if (
+          !summaryOnly &&
+          !commentsOnly &&
+          !dmsOnly &&
+          !requestedConversation &&
+          !requestedMessageId &&
+          gmailSyncRow?.lastSyncedAt &&
+          Date.now() - Date.parse(gmailSyncRow.lastSyncedAt) >= 5 * 60_000
+        ) {
+          try {
+            const gmailAccounts = await getAccounts(userId, "gmail");
+            if (gmailAccounts.length > 0) {
+              await syncGmailInbox(userId, gmailAccounts);
+              [dmRows, dmSync] = await Promise.all([
+                readCachedItems<InboxMessage>(userId, "dms", { limit: 1_000 }),
+                readCacheSync(userId, "dms"),
+              ]);
+            }
+          } catch (error) {
+            gmailRefreshError = error;
+          }
+        }
+        const cachedErrors: PlatformError[] = (Object.entries(platformStatuses) as [PlatformName, PlatformStatus][])
           .filter(([, state]) => state.status === "token_expired" || state.status === "unavailable")
           .map(([platform, state]) => ({
             platform,
@@ -506,6 +648,22 @@ export async function GET(request: Request) {
             reconnect: state.status === "token_expired" ||
               platform === "facebook" || platform === "instagram",
           }));
+        const gmailCooldown = getGmailCooldown(userId);
+        if (gmailCooldown) {
+          cachedErrors.push({
+            platform: "gmail",
+            kind: "notice",
+            message: gmailBusyNotice,
+            details: gmailCooldown.details,
+          });
+        } else if (gmailRefreshError) {
+          cachedErrors.push({
+            platform: "gmail",
+            message: simpleError(gmailRefreshError),
+            reconnect: gmailRefreshError instanceof GoogleReconnectRequiredError &&
+              gmailRefreshError.tokenExpired,
+          });
+        }
         const allCachedMessages = (dmsOnly
           ? dmRows.map((row) => row.item.data)
           : commentsOnly
@@ -559,6 +717,7 @@ export async function GET(request: Request) {
             unreadCount,
             lastSyncedAt: lastSyncedAt ?? null,
             lastUpdated: lastSyncedAt ?? null,
+            gmailCooldownUntil: gmailCooldown?.until ?? null,
             nextCursor: requestedConversation
               ? offset + pageSize < allCachedMessages.length ? String(offset + pageSize) : null
               : !dmsOnly && offset + pageSize < commentMessages.length
@@ -600,38 +759,37 @@ export async function GET(request: Request) {
 
       const adapter = platforms[platform];
       platformStatuses[platform] = getAccountStatus(accounts[0], platform);
-      for (const account of accounts) {
-        if (platform === "gmail") {
-          if (commentsOnly) continue;
-          try {
-            messages.push(...(await fetchWithNotifications(
-              userId,
-              platform,
-              () => adapter.fetchMessages(account),
-            )));
-          } catch (error) {
-            const expired = await markExpiredToken(platform, account, error);
-            addSavedFallback(platform, "dms", simpleError(error));
-            if (expired) {
-              platformStatuses[platform] = {
-                status: "token_expired",
-                message: simpleError(error),
-              };
-            } else {
-              platformStatuses[platform] = {
-                status: "unavailable",
-                message: simpleError(error),
-              };
-            }
-            errors.push({
-              platform,
+      if (platform === "gmail") {
+        if (commentsOnly) return;
+        try {
+          messages.push(...(await syncGmailInbox(userId, accounts, true)));
+        } catch (error) {
+          const account = accounts[0];
+          const isQuota = error instanceof GmailQuotaError;
+          const expired = isQuota ? false : await markExpiredToken(platform, account, error);
+          addSavedFallback(platform, "dms", simpleError(error));
+          if (expired) {
+            platformStatuses[platform] = {
+              status: "token_expired",
               message: simpleError(error),
-              reconnect:
-                error instanceof GoogleReconnectRequiredError && error.tokenExpired,
-            });
+            };
+          } else if (!isQuota) {
+            platformStatuses[platform] = {
+              status: "unavailable",
+              message: simpleError(error),
+            };
           }
-          continue;
+          errors.push({
+            platform,
+            message: isQuota ? gmailBusyNotice : simpleError(error),
+            ...(isQuota ? { kind: "notice" as const, details: simpleError(error) } : {}),
+            reconnect:
+              error instanceof GoogleReconnectRequiredError && error.tokenExpired,
+          });
         }
+        return;
+      }
+      for (const account of accounts) {
         if (commentsOnly || !adapter.fetchDirectMessages) {
           try {
             messages.push(...(await fetchWithNotifications(
@@ -776,10 +934,7 @@ export async function GET(request: Request) {
         const platformDms = messages
           .filter((message) => message.platform === platform && message.type === "dm")
           .map((message) => ({ id: message.id, sortTime: message.time, data: message }));
-        await Promise.all([
-          writeCachedItems(userId, platform, "dms", platformDms),
-          writeCacheSync(userId, platform, "dms", null),
-        ]);
+        await writeCachedItems(userId, platform, "dms", platformDms);
         return;
       }
       const platformComments = messages
@@ -866,6 +1021,7 @@ export async function GET(request: Request) {
           : null,
       lastSyncedAt: lastSyncedAt ?? null,
       lastUpdated: lastSyncedAt ?? null,
+      gmailCooldownUntil: getGmailCooldown(userId)?.until ?? null,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

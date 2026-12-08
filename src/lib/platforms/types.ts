@@ -32,6 +32,7 @@ export type InboxMessage = {
   isDone?: boolean;
   isStarred?: boolean;
   isReplied?: boolean;
+  gmailHistoryId?: string;
   replies?: InboxReply[];
   replyTarget?:
     | {

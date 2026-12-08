@@ -5,6 +5,7 @@ import { markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getAccounts } from "@/lib/platforms/accounts";
 import { platforms } from "@/lib/platforms/index";
+import { GmailQuotaError } from "@/lib/platforms/gmail";
 import type { InboxMessage, PlatformName } from "@/lib/platforms/types";
 import { getNoticeById } from "@/lib/notices";
 
@@ -116,6 +117,14 @@ export async function POST(request: Request) {
             : error instanceof Error
             ? error.message
             : `The ${message.platform} reply could not be sent.`,
+        ...(error instanceof GmailQuotaError
+          ? {
+              quotaError: true,
+              notice: "Gmail is busy. Showing saved mail. Try again in a minute.",
+              quotaCooldownUntil: error.cooldownUntil,
+              details: error.message,
+            }
+          : {}),
       },
       { status: 502 },
     );

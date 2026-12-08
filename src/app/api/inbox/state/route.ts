@@ -5,12 +5,17 @@ import { markConnectedAccountExpired } from "@/lib/connected-accounts";
 import { GoogleReconnectRequiredError } from "@/lib/google-token";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { getAccounts } from "@/lib/platforms/accounts";
-import { platforms as adapters } from "@/lib/platforms";
+import {
+  GmailQuotaError,
+  modifyGmailThread,
+  type GmailLabelChanges,
+} from "@/lib/platforms/gmail";
 import type { PlatformName } from "@/lib/platforms/types";
 
 type MessageRef = {
   platform: PlatformName;
   id: string;
+  changes?: GmailLabelChanges;
 };
 
 type StateAction = "read" | "unread" | "star" | "unstar" | "done" | "undone" | "replied";
@@ -20,11 +25,22 @@ const platforms: PlatformName[] = ["youtube", "facebook", "instagram", "gmail"];
 function isMessageRef(value: unknown): value is MessageRef {
   if (!value || typeof value !== "object") return false;
   const ref = value as Record<string, unknown>;
+  const changes = ref.changes;
+  const validChanges = changes === undefined ||
+    (ref.platform === "gmail" &&
+      Boolean(changes) &&
+      typeof changes === "object" &&
+      !Array.isArray(changes) &&
+      Object.entries(changes as Record<string, unknown>).every(
+        ([key, item]) =>
+          ["isRead", "isStarred", "isDone"].includes(key) && typeof item === "boolean",
+      ));
   return (
     typeof ref.id === "string" &&
     ref.id.length > 0 &&
     ref.id.length <= 512 &&
-    platforms.includes(ref.platform as PlatformName)
+    platforms.includes(ref.platform as PlatformName) &&
+    validChanges
   );
 }
 
@@ -97,13 +113,16 @@ export async function POST(request: Request) {
           is_starred: existing?.is_starred ?? false,
           is_replied: existing?.is_replied ?? false,
         };
-        if (action === "read") state.is_read = true;
-        if (action === "unread") state.is_read = false;
-        if (action === "star") state.is_starred = true;
-        if (action === "unstar") state.is_starred = false;
-        if (action === "done") state.is_done = true;
-        if (action === "undone") state.is_done = false;
-        if (action === "replied") state.is_replied = true;
+        if (!item.changes && action === "read") state.is_read = true;
+        if (!item.changes && action === "unread") state.is_read = false;
+        if (!item.changes && action === "star") state.is_starred = true;
+        if (!item.changes && action === "unstar") state.is_starred = false;
+        if (!item.changes && action === "done") state.is_done = true;
+        if (!item.changes && action === "undone") state.is_done = false;
+        if (!item.changes && action === "replied") state.is_replied = true;
+        if (item.changes?.isRead !== undefined) state.is_read = item.changes.isRead;
+        if (item.changes?.isStarred !== undefined) state.is_starred = item.changes.isStarred;
+        if (item.changes?.isDone !== undefined) state.is_done = item.changes.isDone;
         return {
           user_id: session.user.id,
           platform: item.platform,
@@ -113,11 +132,12 @@ export async function POST(request: Request) {
         };
       });
 
-      if (platform === "gmail" && (action === "read" || action === "unread")) {
+      if (platform === "gmail") {
         let accountForFailure: Awaited<ReturnType<typeof getAccounts>>[number] | undefined;
         try {
           const accounts = await getAccounts(session.user.id, "gmail");
           for (const item of platformItems) {
+            if (action === "replied" && !item.changes) continue;
             const separator = item.id.indexOf(":");
             const accountId = separator > 0 ? item.id.slice(0, separator) : "";
             const threadId = separator > 0 ? item.id.slice(separator + 1) : "";
@@ -127,14 +147,19 @@ export async function POST(request: Request) {
             if (!account || !threadId) {
               throw new Error("The Gmail thread account could not be identified.");
             }
-            const markStatus = action === "read"
-              ? adapters.gmail.markRead
-              : adapters.gmail.markUnread;
-            if (!markStatus) {
-              throw new Error("Gmail read status is not available.");
+            const changes: GmailLabelChanges = item.changes ?? {
+              ...(action === "read" ? { isRead: true } : {}),
+              ...(action === "unread" ? { isRead: false } : {}),
+              ...(action === "star" ? { isStarred: true } : {}),
+              ...(action === "unstar" ? { isStarred: false } : {}),
+              ...(action === "done" ? { isDone: true } : {}),
+              ...(action === "undone" ? { isDone: false } : {}),
+            };
+            if (Object.keys(changes).length === 0) {
+              continue;
             }
             accountForFailure = account;
-            await markStatus(account, threadId);
+            await modifyGmailThread(account, threadId, changes);
           }
         } catch (error) {
           if (
@@ -154,6 +179,14 @@ export async function POST(request: Request) {
               error: error instanceof Error
                 ? error.message
                 : `Could not mark the Gmail thread as ${action === "read" ? "read" : "unread"}.`,
+              ...(error instanceof GmailQuotaError
+                ? {
+                    quotaError: true,
+                    notice: "Gmail is busy. Showing saved mail. Try again in a minute.",
+                    quotaCooldownUntil: error.cooldownUntil,
+                    details: error.message,
+                  }
+                : {}),
             },
             { status: 502 },
           );

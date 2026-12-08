@@ -61,9 +61,11 @@ type InboxResponse = {
     lastSyncedAt?: string;
     reason: string;
   }>>;
+  gmailCooldownUntil?: number | null;
   errors: Array<{
     platform: PlatformName;
     message: string;
+    details?: string;
     status?: number;
     code?: number;
     kind?: "notice";
@@ -80,6 +82,13 @@ type TypeFilter = "all" | "comment" | "dm";
 type ReadFilter = "all" | "unread";
 type StatusFilter = "inbox" | "starred" | "done";
 type StateAction = "read" | "unread" | "star" | "unstar" | "done" | "undone" | "replied";
+type GmailLabelChanges = { isRead?: boolean; isStarred?: boolean; isDone?: boolean };
+type PendingGmailState = {
+  id: string;
+  changes: GmailLabelChanges;
+  previous: GmailLabelChanges;
+  unreadDelta: number;
+};
 type DateFilter = "all" | "today" | "7days" | "30days";
 type SortOrder = "newest" | "oldest";
 type InboxFilters = SavedInboxFilters;
@@ -180,6 +189,9 @@ export default function InboxPage() {
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [stateActionError, setStateActionError] = useState("");
+  const [gmailQuotaDetails, setGmailQuotaDetails] = useState("");
+  const [gmailCooldownUntil, setGmailCooldownUntil] = useState<number | null>(null);
+  const [cooldownClock, setCooldownClock] = useState(0);
   const [hideNoPageCard, setHideNoPageCard] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const previousPathname = useRef(pathname);
@@ -205,6 +217,8 @@ export default function InboxPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageElements = useRef(new Map<string, HTMLElement>());
   const inboxListRef = useRef<HTMLDivElement>(null);
+  const pendingGmailStates = useRef(new Map<string, PendingGmailState>());
+  const gmailStateTimer = useRef<number | null>(null);
   useScrollLock(sidebarOpen);
 
   useEffect(() => {
@@ -285,6 +299,88 @@ export default function InboxPage() {
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({});
   const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({});
 
+  const flushGmailStates = useCallback(async () => {
+    if (gmailStateTimer.current !== null) {
+      window.clearTimeout(gmailStateTimer.current);
+      gmailStateTimer.current = null;
+    }
+    const pending = [...pendingGmailStates.current.values()];
+    pendingGmailStates.current.clear();
+    const updates = pending.flatMap((item) => {
+      const changes = Object.fromEntries(
+        Object.entries(item.changes).filter(
+          ([field, value]) => item.previous[field as keyof GmailLabelChanges] !== value,
+        ),
+      ) as GmailLabelChanges;
+      return Object.keys(changes).length > 0
+        ? [{ ...item, changes }]
+        : [];
+    });
+    if (updates.length === 0) return;
+
+    let quotaFailure = false;
+    try {
+      const response = await fetch("/api/inbox/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: updates.map(({ id, changes }) => ({
+            platform: "gmail",
+            id,
+            changes,
+          })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (result.quotaError) {
+          quotaFailure = true;
+          setGmailQuotaDetails(result.details || result.error || "");
+          setGmailCooldownUntil(Number(result.quotaCooldownUntil) || null);
+        }
+        throw new Error(result.error || "Could not save inbox status.");
+      }
+    } catch (error) {
+      const unreadDelta = updates.reduce((total, item) => total + item.unreadDelta, 0);
+      if (unreadDelta !== 0) {
+        setUnreadCount((current) => Math.max(0, current + unreadDelta));
+      }
+      const messageFields: Record<keyof GmailLabelChanges, keyof InboxMessage> = {
+        isRead: "isRead",
+        isStarred: "isStarred",
+        isDone: "isDone",
+      };
+      setData((current) =>
+        current && {
+          ...current,
+          unreadCount: current.unreadCount === undefined
+            ? undefined
+            : Math.max(0, current.unreadCount + unreadDelta),
+          messages: current.messages.map((message) => {
+            const pendingItem = updates.find(
+              (item) => item.id === message.id && message.platform === "gmail",
+            );
+            if (!pendingItem) return message;
+            const restored = { ...message };
+            for (const [field, value] of Object.entries(pendingItem.changes) as [
+              keyof GmailLabelChanges,
+              boolean,
+            ][]) {
+              const property = messageFields[field];
+              if (restored[property] === value && pendingItem.previous[field] !== undefined) {
+                Object.assign(restored, { [property]: pendingItem.previous[field] });
+              }
+            }
+            return restored;
+          }),
+        },
+      );
+      if (!quotaFailure) {
+        setStateActionError(error instanceof Error ? error.message : "Could not save inbox status.");
+      }
+    }
+  }, [setUnreadCount]);
+
   const updateMessagesState = useCallback(async (messages: InboxMessage[], action: StateAction) => {
     if (messages.length === 0) return;
     const field =
@@ -328,13 +424,68 @@ export default function InboxPage() {
       },
     );
     setStateActionError("");
+    setGmailQuotaDetails("");
+    const gmailStateKey: keyof GmailLabelChanges | null =
+      action === "read" || action === "unread"
+        ? "isRead"
+        : action === "star" || action === "unstar"
+          ? "isStarred"
+          : action === "done" || action === "undone"
+            ? "isDone"
+            : null;
+    const deferredGmailMessages = gmailStateKey
+      ? messages.filter((message) => message.platform === "gmail")
+      : [];
+    for (const message of deferredGmailMessages) {
+      const key = `${message.platform}:${message.id}`;
+      const queued = pendingGmailStates.current.get(key);
+      const changes = { ...(queued?.changes ?? {}) };
+      const previous = { ...(queued?.previous ?? {}) };
+      if (previous[gmailStateKey!] === undefined) {
+        previous[gmailStateKey!] = previousValues.get(key) ?? false;
+      }
+      changes[gmailStateKey!] = nextValue;
+      const messageUnreadDelta = action === "read"
+        ? isUnreadMessage(message) ? 1 : 0
+        : action === "unread"
+          ? isUnreadMessage(message) ? 0 : -1
+          : 0;
+      pendingGmailStates.current.set(key, {
+        id: message.id,
+        changes,
+        previous,
+        unreadDelta: (queued?.unreadDelta ?? 0) + messageUnreadDelta,
+      });
+    }
+    if (deferredGmailMessages.length > 0) {
+      if (gmailStateTimer.current !== null) window.clearTimeout(gmailStateTimer.current);
+      gmailStateTimer.current = window.setTimeout(() => {
+        void flushGmailStates();
+      }, 500);
+    }
+
+    const deferredKeys = new Set(deferredGmailMessages.map(
+      (message) => `${message.platform}:${message.id}`,
+    ));
+    const immediateMessages = messages.filter(
+      (message) => !deferredKeys.has(`${message.platform}:${message.id}`),
+    );
+    if (immediateMessages.length === 0) return;
+    const immediateKeys = new Set(
+      immediateMessages.map((message) => `${message.platform}:${message.id}`),
+    );
+    const immediateUnreadDelta = action === "read"
+      ? immediateMessages.filter(isUnreadMessage).length
+      : action === "unread"
+        ? -immediateMessages.filter((message) => !isUnreadMessage(message)).length
+        : 0;
     try {
       const response = await fetch("/api/inbox/state", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          items: messages.map((message) => ({
+          items: immediateMessages.map((message) => ({
             platform: message.platform,
             id: message.id,
           })),
@@ -343,17 +494,17 @@ export default function InboxPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not save inbox status.");
     } catch (error) {
-      if (unreadDelta !== 0) {
-        setUnreadCount((current) => Math.max(0, current + unreadDelta));
+      if (immediateUnreadDelta !== 0) {
+        setUnreadCount((current) => Math.max(0, current + immediateUnreadDelta));
       }
       setData((current) =>
         current && {
           ...current,
           unreadCount: current.unreadCount === undefined
             ? undefined
-            : current.unreadCount + unreadDelta,
+            : current.unreadCount + immediateUnreadDelta,
           messages: current.messages.map((item) =>
-            itemKeys.has(`${item.platform}:${item.id}`)
+            immediateKeys.has(`${item.platform}:${item.id}`)
               ? {
                   ...item,
                   [field]: previousValues.get(`${item.platform}:${item.id}`) ?? false,
@@ -364,7 +515,7 @@ export default function InboxPage() {
       );
       setStateActionError(error instanceof Error ? error.message : "Could not save inbox status.");
     }
-  }, [setUnreadCount]);
+  }, [flushGmailStates, setUnreadCount]);
 
   const updateMessageState = useCallback(async (message: InboxMessage, action: StateAction) => {
     await updateMessagesState([message], action);
@@ -382,21 +533,68 @@ export default function InboxPage() {
     conversation: DmConversation,
     cursor: string | null = null,
   ) => {
+    if (
+      conversation.platform === "gmail" &&
+      !cursor &&
+      conversation.messages.some((message) => message.replies !== undefined)
+    ) {
+      return;
+    }
     const query = new URLSearchParams({
       type: "dms",
       conversation: conversation.key,
     });
     if (cursor) query.set("cursor", cursor);
     try {
-      const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
-      const result = await response.json() as InboxResponse & { error?: string };
-      if (!response.ok) throw new Error(result.error || "Could not load conversation messages.");
+      let loadedMessages: InboxMessage[];
+      let nextCursor: string | null = null;
+      if (conversation.platform === "gmail" && !cursor) {
+        const latest = conversation.latestMessage;
+        const target = latest.replyTarget;
+        if (
+          target?.kind !== "gmail-dm" ||
+          !latest.gmailHistoryId
+        ) {
+          throw new Error("Gmail thread metadata is incomplete. Refresh the inbox and try again.");
+        }
+        const threadQuery = new URLSearchParams({
+          accountId: target.accountId,
+          threadId: target.id,
+          historyId: latest.gmailHistoryId,
+        });
+        const response = await fetch(
+          `/api/inbox/gmail/thread?${threadQuery.toString()}`,
+          { cache: "no-store" },
+        );
+        const result = await response.json() as {
+          message?: InboxMessage;
+          error?: string;
+          quotaError?: boolean;
+          details?: string;
+          quotaCooldownUntil?: number;
+        };
+        if (!response.ok || !result.message) {
+          if (result.quotaError) {
+            setGmailQuotaDetails(result.details || result.error || "");
+            setGmailCooldownUntil(Number(result.quotaCooldownUntil) || null);
+            return;
+          }
+          throw new Error(result.error || "Could not load this Gmail thread.");
+        }
+        loadedMessages = [result.message];
+      } else {
+        const response = await fetch(`/api/inbox?${query.toString()}`, { cache: "no-store" });
+        const result = await response.json() as InboxResponse & { error?: string };
+        if (!response.ok) throw new Error(result.error || "Could not load conversation messages.");
+        loadedMessages = result.messages;
+        nextCursor = result.nextCursor ?? null;
+      }
       setData((current) => {
         if (!current) return current;
         const currentMessages = new Map(
           current.messages.map((message) => [`${message.platform}:${message.id}`, message]),
         );
-        const loadedMessages = result.messages.map((message) => {
+        const mergedMessages = loadedMessages.map((message) => {
           const existing = currentMessages.get(`${message.platform}:${message.id}`);
           return existing
             ? {
@@ -412,7 +610,7 @@ export default function InboxPage() {
           ...current,
           messages: [
             ...new Map(
-              [...current.messages, ...loadedMessages].map((message) => [
+              [...current.messages, ...mergedMessages].map((message) => [
                 `${message.platform}:${message.id}`,
                 message,
               ]),
@@ -422,7 +620,7 @@ export default function InboxPage() {
       });
       setConversationCursors((current) => ({
         ...current,
-        [conversation.key]: result.nextCursor ?? null,
+        [conversation.key]: nextCursor,
       }));
     } catch (error) {
       setStateActionError(error instanceof Error ? error.message : "Could not load conversation messages.");
@@ -468,6 +666,11 @@ export default function InboxPage() {
         return;
       }
       const result = await response.json() as InboxResponse;
+      setGmailCooldownUntil(result.gmailCooldownUntil ?? null);
+      const gmailBusyError = result.errors.find(
+        (error) => error.platform === "gmail" && error.message.startsWith("Gmail is busy."),
+      );
+      setGmailQuotaDetails(gmailBusyError?.details ?? "");
       if (cursor) {
         setData((current) => current && ({
           ...result,
@@ -516,15 +719,41 @@ export default function InboxPage() {
   }, [session?.user?.id, cacheEnabled]);
 
   useEffect(() => {
-    if (status === "authenticated") void loadInbox();
+    if (status !== "authenticated") return;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void loadInbox();
+    };
+    refreshWhenVisible();
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => document.removeEventListener("visibilitychange", refreshWhenVisible);
   }, [status, loadInbox]);
 
   useEffect(() => {
     if (status !== "authenticated") return;
     if (refreshIntervalMinutes === 0) return;
-    const timer = window.setInterval(() => void loadInbox(), refreshIntervalMinutes * 60_000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadInbox();
+    }, Math.max(refreshIntervalMinutes, 5) * 60_000);
     return () => window.clearInterval(timer);
   }, [status, loadInbox, refreshIntervalMinutes]);
+
+  useEffect(() => {
+    if (!gmailCooldownUntil || gmailCooldownUntil <= cooldownClock) return;
+    const timer = window.setInterval(() => setCooldownClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [cooldownClock, gmailCooldownUntil]);
+
+  useEffect(() => {
+    if (gmailCooldownUntil && cooldownClock >= gmailCooldownUntil) {
+      setGmailCooldownUntil(null);
+      setGmailQuotaDetails("");
+    }
+  }, [cooldownClock, gmailCooldownUntil]);
+
+  useEffect(() => () => {
+    if (gmailStateTimer.current !== null) window.clearTimeout(gmailStateTimer.current);
+    void flushGmailStates();
+  }, [flushGmailStates]);
 
   useEffect(() => {
     if (status !== "authenticated" || !session?.user?.id) return;
@@ -586,6 +815,7 @@ export default function InboxPage() {
 
   useEffect(() => {
     const updateClock = () => setCurrentTime(Date.now());
+    setCooldownClock(Date.now());
     updateClock();
     const timer = window.setInterval(updateClock, 60_000);
     return () => window.clearInterval(timer);
@@ -616,7 +846,14 @@ export default function InboxPage() {
         }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "The reply could not be sent.");
+      if (!response.ok) {
+        if (result.quotaError) {
+          setGmailQuotaDetails(result.details || result.error || "");
+          setGmailCooldownUntil(Number(result.quotaCooldownUntil) || null);
+          return;
+        }
+        throw new Error(result.error || "The reply could not be sent.");
+      }
       setReplyText((current) => ({ ...current, [key]: "" }));
       setReplyStatus((current) => ({ ...current, [key]: "Reply sent." }));
       void updateMessageState(message, "replied");
@@ -1137,7 +1374,12 @@ export default function InboxPage() {
     data?.platformStatuses?.facebook?.status === "no_page" ||
     data?.platformStatuses?.instagram?.status === "no_page";
   const showConnectionChecklist = Boolean(data && allMessages.length === 0);
-  const visibleErrors = (data?.errors ?? []).filter((error, index, errors) => {
+  const gmailCooldownSeconds = gmailCooldownUntil
+    ? Math.max(0, Math.ceil((gmailCooldownUntil - cooldownClock) / 1_000))
+    : 0;
+  const visibleErrors = (data?.errors ?? []).filter(
+    (error) => !error.message.startsWith("Gmail is busy."),
+  ).filter((error, index, errors) => {
     const key = error.noticeId
       ? `${error.platform}:notice:${error.noticeId}`
       : error.code !== undefined
@@ -1437,11 +1679,19 @@ export default function InboxPage() {
             <button
               type="button"
               onClick={() => void loadInbox(true)}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
-              aria-label="Refresh inbox"
-              title="Refresh inbox"
+              disabled={loading || gmailCooldownSeconds > 0}
+              className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-60"
+              aria-label={gmailCooldownSeconds > 0
+                ? `Refresh inbox in ${gmailCooldownSeconds} seconds`
+                : "Refresh inbox"}
+              title={gmailCooldownSeconds > 0
+                ? `Gmail available in ${gmailCooldownSeconds} seconds`
+                : "Refresh inbox"}
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              {gmailCooldownSeconds > 0 && (
+                <span className="text-[10px] font-semibold">{gmailCooldownSeconds}s</span>
+              )}
             </button>
           </div>
         </div>
@@ -1513,9 +1763,19 @@ export default function InboxPage() {
             </ul>
           </section>
         )}
+        {gmailQuotaDetails && (
+          <div
+            role="status"
+            className="status-banner status-banner-warning mb-2 rounded-lg px-3 py-2 text-sm"
+          >
+            <p>Gmail is busy. Showing saved mail. Try again in a minute.</p>
+            <ErrorDetails message={gmailQuotaDetails} />
+          </div>
+        )}
         {data?.fallbacks && Object.entries(data.fallbacks).map(([platform, fallback]) => {
           if (
             !fallback ||
+            (platform === "gmail" && gmailQuotaDetails) ||
             visibleErrors.some((error) => error.platform === platform && !error.noticeId)
           ) return null;
           return (

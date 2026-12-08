@@ -13,6 +13,8 @@ type GmailHeader = { name?: string; value?: string };
 
 type GmailMessageResource = {
   id: string;
+  threadId?: string;
+  historyId?: string;
   internalDate?: string;
   labelIds?: string[];
   snippet?: string;
@@ -26,17 +28,74 @@ type GmailMessageResource = {
 
 type GmailThreadResource = {
   id: string;
+  historyId?: string;
   snippet?: string;
   messages?: GmailMessageResource[];
 };
 
 type GmailApiResponse = {
-  error?: { message?: string };
+  error?: {
+    message?: string;
+    errors?: Array<{ reason?: string }>;
+  };
   threads?: Array<{ id: string }>;
+  history?: Array<{
+    messagesAdded?: Array<{ message?: GmailMessageResource }>;
+    messagesDeleted?: Array<{ message?: GmailMessageResource }>;
+    labelsAdded?: Array<{ message?: GmailMessageResource }>;
+    labelsRemoved?: Array<{ message?: GmailMessageResource }>;
+  }>;
+  nextPageToken?: string;
+  historyId?: string;
   messages?: GmailMessageResource[];
   id?: string;
   internalDate?: string;
 };
+
+export type GmailLabelChanges = {
+  isRead?: boolean;
+  isStarred?: boolean;
+  isDone?: boolean;
+};
+
+export type GmailSyncResult = {
+  messages: InboxMessage[];
+  historyId: string | null;
+  removedThreadIds: string[];
+};
+
+export class GmailQuotaError extends Error {
+  constructor(
+    message: string,
+    readonly cooldownUntil: number,
+  ) {
+    super(message);
+    this.name = "GmailQuotaError";
+  }
+}
+
+class GmailApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason?: string,
+  ) {
+    super(message);
+    this.name = "GmailApiError";
+  }
+}
+
+const gmailCooldowns = new Map<string, { until: number; details: string }>();
+const openedThreadCache = new Map<string, Promise<InboxMessage>>();
+
+export function getGmailCooldown(userId: string) {
+  const cooldown = gmailCooldowns.get(userId);
+  if (!cooldown || cooldown.until <= Date.now()) {
+    if (cooldown) gmailCooldowns.delete(userId);
+    return null;
+  }
+  return cooldown;
+}
 
 function getHeader(message: GmailMessageResource, name: string) {
   return message.payload?.headers?.find(
@@ -157,10 +216,12 @@ async function gmailRequest(
   path: string,
   context: AccountContext,
   init: RequestInit = {},
+  counter?: { calls: number },
 ): Promise<GmailApiResponse> {
   const send = async (accessToken: string) => {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${accessToken}`);
+    if (counter) counter.calls += 1;
     return fetch(`https://gmail.googleapis.com/gmail/v1/${path}`, {
       ...init,
       headers,
@@ -168,67 +229,87 @@ async function gmailRequest(
     });
   };
 
-  let response = await send(await getGoogleAccessToken(context, false, "gmail"));
-  if (response.status === 401) {
-    response = await send(await getGoogleAccessToken(context, true, "gmail"));
-    if (response.status === 401) throw new GoogleReconnectRequiredError("gmail");
+  const existingCooldown = getGmailCooldown(context.userId);
+  if (existingCooldown) {
+    throw new GmailQuotaError(existingCooldown.details, existingCooldown.until);
   }
 
-  let data: GmailApiResponse;
-  try {
-    data = await response.json() as GmailApiResponse;
-  } catch {
-    throw new Error(`Gmail returned an invalid response (HTTP ${response.status}).`);
-  }
-  if (!response.ok) {
-    throw new Error(data.error?.message || `Gmail returned HTTP ${response.status}.`);
-  }
-  return data;
-}
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response = await send(await getGoogleAccessToken(context, false, "gmail"));
+    if (response.status === 401) {
+      response = await send(await getGoogleAccessToken(context, true, "gmail"));
+      if (response.status === 401) throw new GoogleReconnectRequiredError("gmail");
+    }
 
-async function fetchThread(context: AccountContext, threadId: string) {
-  const result = await gmailRequest(
-    `users/me/threads/${encodeURIComponent(threadId)}?format=full`,
-    context,
-  );
-  return result as GmailThreadResource;
-}
+    let data: GmailApiResponse;
+    try {
+      data = await response.json() as GmailApiResponse;
+    } catch {
+      throw new Error(`Gmail returned an invalid response (HTTP ${response.status}).`);
+    }
+    const reason = data.error?.errors?.find((item) =>
+      item.reason === "rateLimitExceeded" ||
+      item.reason === "userRateLimitExceeded",
+    )?.reason ?? data.error?.errors?.[0]?.reason;
+    const isQuotaError = response.status === 429 ||
+      (response.status === 403 &&
+        (reason === "rateLimitExceeded" || reason === "userRateLimitExceeded"));
+    if (isQuotaError) {
+      const details = data.error?.message || `Gmail returned HTTP ${response.status}.`;
+      if (attempt === 2) {
+        const until = Date.now() + 60_000;
+        gmailCooldowns.set(context.userId, { until, details });
+        throw new GmailQuotaError(details, until);
+      }
 
-export const gmail: PlatformAdapter = {
-  connect() {
-    return "/api/connect/google?platform=gmail";
-  },
-
-  async fetchMessages(context: AccountContext): Promise<InboxMessage[]> {
-    const query = new URLSearchParams({ maxResults: "30", labelIds: "INBOX" });
-    const list = await gmailRequest(`users/me/threads?${query.toString()}`, context);
-    const threads = await Promise.all(
-      (list.threads ?? []).map((thread) => fetchThread(context, thread.id)),
-    );
-    const accountEmail =
-      typeof context.metadata.accountEmail === "string" ? context.metadata.accountEmail : "";
-
-    return threads.flatMap((thread) => {
-      const threadMessages = [...(thread.messages ?? [])].sort(
-        (a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0),
+      const retryAfter = response.headers.get("Retry-After");
+      const retryAfterMs = retryAfter
+        ? Number.isFinite(Number(retryAfter))
+          ? Number(retryAfter) * 1_000
+          : Math.max(0, Date.parse(retryAfter) - Date.now())
+        : 0;
+      const backoffMs = 500 * 2 ** attempt + Math.random() * 500;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(retryAfterMs, backoffMs)));
+      continue;
+    }
+    if (!response.ok) {
+      throw new GmailApiError(
+        data.error?.message || `Gmail returned HTTP ${response.status}.`,
+        response.status,
+        reason,
       );
-      if (!thread.id || threadMessages.length === 0) return [];
+    }
+    return data;
+  }
+  throw new Error("Gmail request retries were exhausted.");
+}
 
-      const latestIncoming = [...threadMessages]
-        .reverse()
-        .find((message) => !isMe(message, accountEmail));
-      const participantMessage = latestIncoming ?? threadMessages[threadMessages.length - 1];
-      const participant = parseAddress(getHeader(participantMessage, "From"));
-      const replyToAddress = parseAddress(
-        getHeader(participantMessage, "Reply-To") || getHeader(participantMessage, "From"),
-      )?.email;
+function buildInboxMessage(
+  context: AccountContext,
+  thread: GmailThreadResource,
+  accountEmail: string,
+): InboxMessage | null {
+  const threadMessages = [...(thread.messages ?? [])].sort(
+    (a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0),
+  );
+  if (!thread.id || threadMessages.length === 0) return null;
 
-      const latestMessage = threadMessages[threadMessages.length - 1];
-      const subject = decodeHeader(getHeader(participantMessage, "Subject") ||
-        getHeader(latestMessage, "Subject")) ||
-        "(No subject)";
-
-      const replies: InboxReply[] = threadMessages.map((message) => {
+  const latestIncoming = [...threadMessages]
+    .reverse()
+    .find((message) => !isMe(message, accountEmail));
+  const participantMessage = latestIncoming ?? threadMessages[threadMessages.length - 1];
+  const participant = parseAddress(getHeader(participantMessage, "From"));
+  const replyToAddress = parseAddress(
+    getHeader(participantMessage, "Reply-To") || getHeader(participantMessage, "From"),
+  )?.email;
+  const latestMessage = threadMessages[threadMessages.length - 1];
+  const subject = decodeHeader(getHeader(participantMessage, "Subject") ||
+    getHeader(latestMessage, "Subject")) || "(No subject)";
+  const hasBody = threadMessages.some((message) =>
+    Boolean(message.payload?.body?.data || message.payload?.parts?.length),
+  );
+  const replies: InboxReply[] | undefined = hasBody
+    ? threadMessages.map((message) => {
         const from = parseAddress(getHeader(message, "From"));
         const text = decodeBody(message.payload, "text/plain") || message.snippet || "";
         return {
@@ -242,30 +323,262 @@ export const gmail: PlatformAdapter = {
           time: messageTime(message),
           isMe: isMe(message, accountEmail),
         };
-      });
-      const snippet = thread.snippet || latestMessage.snippet || "";
-      return [{
-        id: `${context.providerAccountId}:${thread.id}`,
-        platform: "gmail",
-        type: "dm",
-        senderName: participant?.name || "Gmail user",
-        senderEmail: participant?.email,
-        senderPhoto: "",
-        text: snippet,
-        subject,
-        snippet,
-        replyToAddress,
-        time: messageTime(latestMessage),
-        link: `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(thread.id)}`,
-        isRead: !threadMessages.some((message) => message.labelIds?.includes("UNREAD")),
-        replies,
-        replyTarget: {
-          kind: "gmail-dm",
-          id: thread.id,
-          accountId: context.providerAccountId,
-        },
-      }];
+      })
+    : undefined;
+  const snippet = thread.snippet || latestMessage.snippet || "";
+  return {
+    id: `${context.providerAccountId}:${thread.id}`,
+    platform: "gmail",
+    type: "dm",
+    senderName: participant?.name || "Gmail user",
+    senderEmail: participant?.email,
+    senderPhoto: "",
+    text: snippet,
+    subject,
+    snippet,
+    replyToAddress,
+    time: messageTime(latestMessage),
+    link: `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(thread.id)}`,
+    isRead: !threadMessages.some((message) => message.labelIds?.includes("UNREAD")),
+    replies,
+    gmailHistoryId: thread.historyId ?? latestMessage.historyId,
+    replyTarget: {
+      kind: "gmail-dm",
+      id: thread.id,
+      accountId: context.providerAccountId,
+    },
+  };
+}
+
+function threadQuery(
+  threadId: string,
+  format: "metadata" | "full",
+  metadataHeaders = ["From", "Subject", "Date"],
+) {
+  const query = new URLSearchParams({ format });
+  if (format === "metadata") {
+    for (const header of metadataHeaders) query.append("metadataHeaders", header);
+    query.set(
+      "fields",
+      "id,historyId,snippet,messages(id,threadId,historyId,internalDate,labelIds,snippet,payload(headers(name,value)))",
+    );
+  }
+  return `users/me/threads/${encodeURIComponent(threadId)}?${query.toString()}`;
+}
+
+async function fetchThread(
+  context: AccountContext,
+  threadId: string,
+  format: "metadata" | "full" = "metadata",
+  counter?: { calls: number },
+  metadataHeaders?: string[],
+) {
+  const result = await gmailRequest(
+    threadQuery(threadId, format, metadataHeaders),
+    context,
+    {},
+    counter,
+  );
+  return result as GmailThreadResource;
+}
+
+function highestHistoryId(historyIds: Array<string | undefined>) {
+  return historyIds
+    .filter((id): id is string => Boolean(id && /^\d+$/.test(id)))
+    .sort((a, b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0)[0] ?? null;
+}
+
+async function fetchThreadMetadataBatch(
+  context: AccountContext,
+  threadIds: string[],
+  counter: { calls: number },
+) {
+  const threads: GmailThreadResource[] = [];
+  for (let offset = 0; offset < threadIds.length; offset += 5) {
+    const batch = await Promise.all(
+      threadIds.slice(offset, offset + 5).map((id) =>
+        fetchThread(context, id, "metadata", counter),
+      ),
+    );
+    threads.push(...batch);
+  }
+  return threads;
+}
+
+export async function fetchGmailMessagesWithHistory(
+  context: AccountContext,
+  previousHistoryId: string | null,
+): Promise<GmailSyncResult> {
+  const counter = { calls: 0 };
+  const accountEmail =
+    typeof context.metadata.accountEmail === "string" ? context.metadata.accountEmail : "";
+  try {
+    if (previousHistoryId) {
+      try {
+        const changedIds = new Set<string>();
+        const removedIds = new Set<string>();
+        let pageToken: string | undefined;
+        let latestHistoryId = previousHistoryId;
+        do {
+          const query = new URLSearchParams({
+            startHistoryId: previousHistoryId,
+            maxResults: "100",
+            fields: "history(id,messagesAdded(message(threadId)),messagesDeleted(message(threadId)),labelsAdded(message(threadId)),labelsRemoved(message(threadId))),nextPageToken,historyId",
+          });
+          if (pageToken) query.set("pageToken", pageToken);
+          const result = await gmailRequest(
+            `users/me/history?${query.toString()}`,
+            context,
+            {},
+            counter,
+          );
+          latestHistoryId = result.historyId ?? latestHistoryId;
+          for (const record of result.history ?? []) {
+            for (const change of [
+              ...(record.messagesAdded ?? []),
+              ...(record.messagesDeleted ?? []),
+              ...(record.labelsAdded ?? []),
+              ...(record.labelsRemoved ?? []),
+            ]) {
+              const threadId = change.message?.threadId;
+              if (threadId) changedIds.add(threadId);
+            }
+          }
+          pageToken = result.nextPageToken;
+        } while (pageToken);
+
+        const threads: GmailThreadResource[] = [];
+        for (const threadId of changedIds) {
+          try {
+            threads.push(await fetchThread(context, threadId, "metadata", counter));
+          } catch (error) {
+            if (error instanceof GmailApiError && error.status === 404) {
+              removedIds.add(threadId);
+              continue;
+            }
+            throw error;
+          }
+        }
+        const messages = threads.flatMap((thread) => {
+          const message = buildInboxMessage(context, thread, accountEmail);
+          if (!message) return [];
+          const inInbox = thread.messages?.some((item) => item.labelIds?.includes("INBOX"));
+          if (!inInbox) {
+            removedIds.add(thread.id);
+            return [];
+          }
+          return [message];
+        });
+        return {
+          messages,
+          historyId: latestHistoryId,
+          removedThreadIds: [...removedIds],
+        };
+      } catch (error) {
+        if (!(error instanceof GmailApiError && error.status === 404)) throw error;
+      }
+    }
+
+    const query = new URLSearchParams({ maxResults: "20", labelIds: "INBOX" });
+    const list = await gmailRequest(`users/me/threads?${query.toString()}`, context, {}, counter);
+    const threads = await fetchThreadMetadataBatch(
+      context,
+      (list.threads ?? []).map((thread) => thread.id),
+      counter,
+    );
+    const messages = threads.flatMap((thread) => {
+      const message = buildInboxMessage(context, thread, accountEmail);
+      return message ? [message] : [];
     });
+    let historyId: string | null = highestHistoryId(threads.map((thread) => thread.historyId));
+    if (!historyId && threads.length === 0) {
+      const profile = await gmailRequest("users/me/profile?fields=historyId", context, {}, counter);
+      historyId = profile.historyId ?? null;
+    }
+    return { messages, historyId, removedThreadIds: [] };
+  } finally {
+    if (process.env.NODE_ENV === "development") {
+      console.info(`[Gmail] refresh: ${counter.calls} API calls`);
+    }
+  }
+}
+
+export async function fetchOpenedGmailThread(
+  context: AccountContext,
+  threadId: string,
+  historyId: string,
+) {
+  const cacheKey = `${context.userId}:${context.providerAccountId}:${threadId}:${historyId}`;
+  const cached = openedThreadCache.get(cacheKey);
+  if (cached) {
+    if (process.env.NODE_ENV === "development") {
+      console.info(`[Gmail] opened thread ${threadId}: 0 API calls (cached)`);
+    }
+    return cached;
+  }
+
+  const request = (async () => {
+    const counter = { calls: 0 };
+    try {
+      const thread = await fetchThread(context, threadId, "full", counter);
+      const accountEmail =
+        typeof context.metadata.accountEmail === "string" ? context.metadata.accountEmail : "";
+      const message = buildInboxMessage(context, thread, accountEmail);
+      if (!message) throw new Error("Gmail returned an empty thread.");
+      return message;
+    } finally {
+      if (process.env.NODE_ENV === "development") {
+        console.info(`[Gmail] opened thread ${threadId}: ${counter.calls} API calls`);
+      }
+    }
+  })();
+  openedThreadCache.set(cacheKey, request);
+  if (openedThreadCache.size > 200) {
+    const oldestKey = openedThreadCache.keys().next().value;
+    if (oldestKey) openedThreadCache.delete(oldestKey);
+  }
+  try {
+    return await request;
+  } catch (error) {
+    openedThreadCache.delete(cacheKey);
+    throw error;
+  }
+}
+
+export function modifyGmailThread(
+  context: AccountContext,
+  threadId: string,
+  changes: GmailLabelChanges,
+) {
+  const addLabelIds: string[] = [];
+  const removeLabelIds: string[] = [];
+  if (changes.isRead !== undefined) {
+    (changes.isRead ? removeLabelIds : addLabelIds).push("UNREAD");
+  }
+  if (changes.isStarred !== undefined) {
+    (changes.isStarred ? addLabelIds : removeLabelIds).push("STARRED");
+  }
+  if (changes.isDone !== undefined) {
+    (changes.isDone ? removeLabelIds : addLabelIds).push("INBOX");
+  }
+  return gmailRequest(
+    `users/me/threads/${encodeURIComponent(threadId)}/modify`,
+    context,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ addLabelIds, removeLabelIds }),
+    },
+  ).then(() => undefined);
+}
+
+export const gmail: PlatformAdapter = {
+  connect() {
+    return "/api/connect/google?platform=gmail";
+  },
+
+  async fetchMessages(context: AccountContext): Promise<InboxMessage[]> {
+    return (await fetchGmailMessagesWithHistory(context, null)).messages;
   },
 
   async reply(
@@ -277,7 +590,13 @@ export const gmail: PlatformAdapter = {
     if (target?.kind !== "gmail-dm" || target.accountId !== context.providerAccountId) {
       throw new Error("This Gmail thread cannot be replied to with the selected account.");
     }
-    const thread = await fetchThread(context, target.id);
+    const thread = await fetchThread(
+      context,
+      target.id,
+      "metadata",
+      undefined,
+      ["From", "Reply-To", "Subject", "Message-ID", "References"],
+    );
     const accountEmail =
       typeof context.metadata.accountEmail === "string" ? context.metadata.accountEmail : "";
     const replyDetails = getReplyDetails(thread.messages ?? [], accountEmail);
@@ -318,26 +637,10 @@ export const gmail: PlatformAdapter = {
   },
 
   async markRead(context: AccountContext, threadId: string) {
-    await gmailRequest(
-      `users/me/threads/${encodeURIComponent(threadId)}/modify`,
-      context,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ removeLabelIds: ["UNREAD"] }),
-      },
-    );
+    await modifyGmailThread(context, threadId, { isRead: true });
   },
 
   async markUnread(context: AccountContext, threadId: string) {
-    await gmailRequest(
-      `users/me/threads/${encodeURIComponent(threadId)}/modify`,
-      context,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ addLabelIds: ["UNREAD"] }),
-      },
-    );
+    await modifyGmailThread(context, threadId, { isRead: false });
   },
 };

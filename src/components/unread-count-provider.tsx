@@ -126,7 +126,7 @@ export default function UnreadCountProvider({ children }: { children: ReactNode 
         console.error("Could not read the cached inbox summary:", error);
       }
       cacheReadComplete = true;
-      if (active) void refreshLiveCount();
+      if (active && document.visibilityState === "visible") void refreshLiveCount();
     };
 
     const refreshWhenVisible = () => {
@@ -137,7 +137,9 @@ export default function UnreadCountProvider({ children }: { children: ReactNode 
 
     void loadCacheThenRefresh();
     const intervalId = window.setInterval(() => {
-      if (cacheReadComplete) void refreshLiveCount();
+      if (cacheReadComplete && document.visibilityState === "visible") {
+        void refreshLiveCount();
+      }
     }, 60_000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
 
