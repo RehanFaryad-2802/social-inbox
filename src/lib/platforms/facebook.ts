@@ -88,6 +88,18 @@ export async function hasFacebookPage(context: AccountContext): Promise<boolean>
   return pages.data.length > 0;
 }
 
+export async function listFacebookPages(context: AccountContext) {
+  const pages = await graphGet("me/accounts?fields=id,name,access_token", context.accessToken);
+  if (!Array.isArray(pages.data)) {
+    throw new MetaGraphApiError("Facebook returned an invalid Pages response.", 502, null);
+  }
+  return pages.data.flatMap((page: { id?: unknown; name?: unknown; access_token?: unknown }) =>
+    typeof page.id === "string" && typeof page.name === "string" && typeof page.access_token === "string"
+      ? [{ id: page.id, name: page.name }]
+      : [],
+  );
+}
+
 async function graphPost(path: string, accessToken: string, body: Record<string, unknown>) {
   const response = await fetch(`https://graph.facebook.com/${graphVersion}/${path}`, {
     method: "POST",

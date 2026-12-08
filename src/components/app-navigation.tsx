@@ -8,6 +8,7 @@ import { signOut, useSession } from "next-auth/react";
 import {
   CircleHelp,
   CreditCard,
+  FilePlus2,
   Info,
   LayoutGrid,
   Inbox,
@@ -26,10 +27,12 @@ import { resetScrollLock, useScrollLock } from "@/lib/use-scroll-lock";
 
 const tabs = [
   { href: "/", label: "Posts", icon: LayoutGrid },
+  { href: "/create", label: "Create", icon: FilePlus2 },
   { href: "/inbox", label: "Inbox", icon: Inbox },
 ];
 
 const accountLinks = [
+  { href: "/create", label: "Create post", icon: FilePlus2 },
   { href: "/profile", label: "Profile", icon: UserRound },
   { href: "/pricing", label: "Plans", icon: CreditCard },
   { href: "/settings", label: "Settings", icon: Settings },
