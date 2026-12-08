@@ -38,6 +38,7 @@ type PlatformOverrides = Partial<Record<
 type CreateForm = {
   common: { title: string; description: string; tags: string[]; notes: string; pendingTag: string };
   overrides: PlatformOverrides;
+  schedule: Record<CreatePlatform, string>;
   youtube: {
     category: string;
     visibility: "public" | "unlisted" | "private";
@@ -86,9 +87,10 @@ type TikTokCreatorInfo = {
   stitchDisabled: boolean;
   maxVideoPostDurationSeconds: number | null;
 };
-type PublishStatus = "waiting" | "uploading" | "processing" | "published" | "published_privately" | "failed";
+type PublishStatus = "waiting" | "scheduled" | "uploading" | "processing" | "published" | "published_privately" | "failed";
 type PlatformResult = {
   status: PublishStatus;
+  scheduledAt?: string | null;
   targetId?: string;
   message?: string;
   error?: string;
@@ -99,6 +101,7 @@ type PlatformResult = {
 const initialForm: CreateForm = {
   common: { title: "", description: "", tags: [], notes: "", pendingTag: "" },
   overrides: {},
+  schedule: { youtube: "", facebook: "", instagram: "", tiktok: "" },
   youtube: { category: "22", visibility: "private", madeForKids: null, playlist: "" },
   facebook: { pageId: "" },
   instagram: { coverFrame: "", altText: "" },
@@ -112,6 +115,52 @@ const initialForm: CreateForm = {
     consent: false,
   },
 };
+
+const minimumScheduleLeadMs = 5 * 60 * 1000;
+const maximumScheduleLeadMs = 30 * 24 * 60 * 60 * 1000;
+const activeJobStorageKey = "social-inbox-active-publish-job";
+const officialExtraSettings: Record<CreatePlatform, { label: string; href: string; description: string }> = {
+  youtube: {
+    label: "YouTube Studio",
+    href: "https://studio.youtube.com/",
+    description: "Add end screens, cards, captions, and other Studio-only options there.",
+  },
+  facebook: {
+    label: "Facebook",
+    href: "https://www.facebook.com/",
+    description: "Set audience targeting, location, and other Page-only options there.",
+  },
+  instagram: {
+    label: "Instagram",
+    href: "https://www.instagram.com/",
+    description: "Add location, product tags, collaborators, and music in Instagram.",
+  },
+  tiktok: {
+    label: "TikTok Creator Center",
+    href: "https://www.tiktok.com/creator-center",
+    description: "Add sounds, location, stickers, and other in-app effects there.",
+  },
+};
+
+function toLocalDateTimeInput(date: Date) {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localDate.toISOString().slice(0, 16);
+}
+
+function scheduleLimits() {
+  const now = Date.now();
+  return {
+    min: toLocalDateTimeInput(new Date(now + minimumScheduleLeadMs)),
+    max: toLocalDateTimeInput(new Date(now + maximumScheduleLeadMs)),
+  };
+}
+
+function formatScheduledTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
 
 function tikTokPrivacyLabel(value: TikTokPrivacy) {
   switch (value) {
@@ -147,6 +196,7 @@ function readFormDraft(): CreateForm {
     const facebook = isRecord(parsed.facebook) ? parsed.facebook : {};
     const instagram = isRecord(parsed.instagram) ? parsed.instagram : {};
     const tiktok = isRecord(parsed.tiktok) ? parsed.tiktok : {};
+    const savedSchedule = isRecord(parsed.schedule) ? parsed.schedule : {};
     return {
       common: {
         title: typeof common.title === "string" ? common.title : "",
@@ -156,6 +206,12 @@ function readFormDraft(): CreateForm {
         pendingTag: typeof common.pendingTag === "string" ? common.pendingTag.slice(0, 200) : "",
       },
       overrides,
+      schedule: {
+        youtube: typeof savedSchedule.youtube === "string" ? savedSchedule.youtube : "",
+        facebook: typeof savedSchedule.facebook === "string" ? savedSchedule.facebook : "",
+        instagram: typeof savedSchedule.instagram === "string" ? savedSchedule.instagram : "",
+        tiktok: typeof savedSchedule.tiktok === "string" ? savedSchedule.tiktok : "",
+      },
       youtube: {
         category: typeof youtube.category === "string" ? youtube.category : initialForm.youtube.category,
         visibility: youtube.visibility === "public" || youtube.visibility === "unlisted" ? youtube.visibility : "private",
@@ -415,6 +471,7 @@ export default function CreatePostPage() {
   const [aiError, setAiError] = useState("");
   const [undoForm, setUndoForm] = useState<CreateForm | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [settingsPlatform, setSettingsPlatform] = useState<CreatePlatform | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [results, setResults] = useState<Partial<Record<CreatePlatform, PlatformResult>>>({});
   const [detailsOpen, setDetailsOpen] = useState<Partial<Record<CreatePlatform, boolean>>>({});
@@ -466,12 +523,23 @@ export default function CreatePostPage() {
 
   useEffect(() => {
     if (!draftLoaded) return;
+    try {
+      const savedJobId = window.localStorage.getItem(activeJobStorageKey);
+      if (savedJobId) setJobId(savedJobId);
+    } catch (error) {
+      console.error("Could not restore the active publishing job:", error);
+    }
+  }, [draftLoaded]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
     const timer = window.setTimeout(() => {
-      const { common, overrides, youtube, facebook, instagram, tiktok } = form;
+      const { common, overrides, schedule, youtube, facebook, instagram, tiktok } = form;
       try {
         window.localStorage.setItem("social-inbox-create-post-draft", JSON.stringify({
           common,
           overrides,
+          schedule,
           youtube,
           facebook,
           instagram,
@@ -635,6 +703,7 @@ export default function CreatePostPage() {
   useEffect(() => {
     if (!jobId) return;
     let active = true;
+    let timer: number | undefined;
     const poll = async () => {
       try {
         const response = await fetch(`/api/publish/${encodeURIComponent(jobId)}`, {
@@ -645,6 +714,7 @@ export default function CreatePostPage() {
             id: string;
             platform: CreatePlatform;
             status: PublishStatus;
+            scheduledAt?: string | null;
             externalUrl?: string | null;
             error?: { message: string; details: string; reconnect: boolean } | null;
             reconnectUrl?: string | null;
@@ -653,11 +723,13 @@ export default function CreatePostPage() {
         };
         if (!response.ok) throw new Error(result.error || "Could not refresh publish status.");
         if (!active) return;
+        const targets = result.targets ?? [];
         const nextResults: Partial<Record<CreatePlatform, PlatformResult>> = {};
-        for (const target of result.targets ?? []) {
+        for (const target of targets) {
           nextResults[target.platform] = {
             targetId: target.id,
             status: target.status,
+            scheduledAt: target.scheduledAt,
             message: target.error?.message,
             error: target.error?.details,
             reconnectUrl: target.reconnectUrl,
@@ -665,37 +737,70 @@ export default function CreatePostPage() {
           };
         }
         setResults(nextResults);
-        const complete = (result.targets ?? []).length > 0 &&
-          result.targets!.every((target) =>
+        const complete = targets.length > 0 &&
+          targets.every((target) =>
             target.status === "published" ||
             target.status === "published_privately" ||
             target.status === "failed",
           );
         if (complete) {
           setPublishing(false);
-          if (timer !== undefined) window.clearInterval(timer);
+          try {
+            if (window.localStorage.getItem(activeJobStorageKey) === jobId) {
+              window.localStorage.removeItem(activeJobStorageKey);
+            }
+          } catch (error) {
+            console.error("Could not clear the completed publishing job:", error);
+          }
+        } else {
+          const hasActiveTarget = targets.some((target) =>
+            target.status === "waiting" ||
+            target.status === "uploading" ||
+            target.status === "processing",
+          );
+          const nextScheduledAt = targets
+            .filter((target) => target.status === "scheduled" && target.scheduledAt)
+            .map((target) => Date.parse(target.scheduledAt!))
+            .filter(Number.isFinite)
+            .sort((left, right) => left - right)[0];
+          const delay = hasActiveTarget
+            ? 3000
+            : nextScheduledAt
+              ? Math.max(1000, Math.min(60_000, nextScheduledAt - Date.now() + 5000))
+              : 30_000;
+          timer = window.setTimeout(() => void poll(), delay);
         }
       } catch (error) {
-        if (active) setJobError(error instanceof Error ? error.message : "Could not refresh publish status.");
+        if (active) {
+          setJobError(error instanceof Error ? error.message : "Could not refresh publish status.");
+          timer = window.setTimeout(() => void poll(), 5000);
+        }
       }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 3000);
     return () => {
       active = false;
-      if (timer !== undefined) window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [jobId, pollAgain]);
 
-  const patchForm = (update: (current: CreateForm) => CreateForm) => {
+  function clearPublishStateForDraft() {
+    if (Object.values(results).some((result) => result?.status === "scheduled")) return;
     setJobId(null);
     setResults({});
+    try {
+      window.localStorage.removeItem(activeJobStorageKey);
+    } catch (error) {
+      console.error("Could not clear the active publishing job:", error);
+    }
+  }
+
+  const patchForm = (update: (current: CreateForm) => CreateForm) => {
+    clearPublishStateForDraft();
     setForm((current) => update(current));
   };
 
   function setCommon(field: InfoField, value: string | string[]) {
-    setJobId(null);
-    setResults({});
     patchForm((current) => ({
       ...current,
       common: { ...current.common, [field]: value },
@@ -703,8 +808,6 @@ export default function CreatePostPage() {
   }
 
   function updateOverride(platform: CreatePlatform, field: InfoField, value: string | string[]) {
-    setJobId(null);
-    setResults({});
     patchForm((current) => ({
       ...current,
       overrides: {
@@ -809,8 +912,7 @@ export default function CreatePostPage() {
     mediaUrls.current = nextMedia.map((item) => item.url);
     setMedia(nextMedia);
     setThumbnail(null);
-    setResults({});
-    setJobId(null);
+    clearPublishStateForDraft();
     setJobError("");
     setUploadProgress({});
   }
@@ -820,8 +922,7 @@ export default function CreatePostPage() {
     if (removed) URL.revokeObjectURL(removed.url);
     mediaUrls.current = mediaUrls.current.filter((url) => url !== removed?.url);
     setMedia((current) => current.filter((_, itemIndex) => itemIndex !== index));
-    setResults({});
-    setJobId(null);
+    clearPublishStateForDraft();
     setUploadProgress({});
   }
 
@@ -922,6 +1023,15 @@ export default function CreatePostPage() {
   function platformErrors(platform: CreatePlatform) {
     const errors: string[] = [];
     if (!connected(platform)) errors.push("Connect this account before publishing.");
+    const scheduledAt = form.schedule[platform];
+    if (scheduledAt) {
+      const timestamp = new Date(scheduledAt).getTime();
+      if (!Number.isFinite(timestamp) || timestamp <= Date.now() + 60_000) {
+        errors.push("Schedule posts at least one minute in the future.");
+      } else if (timestamp > Date.now() + maximumScheduleLeadMs) {
+        errors.push("Posts can only be scheduled up to 30 days ahead.");
+      }
+    }
     if (platform === "youtube") {
       const title = String(valueFor(platform, "title"));
       const description = String(valueFor(platform, "description"));
@@ -1016,6 +1126,12 @@ export default function CreatePostPage() {
     !publishing &&
     !jobId &&
     selectedPlatforms.every((platform) => (validationByPlatform[platform] ?? []).length === 0);
+  const reviewPlatforms = createPlatformNames.filter((platform) =>
+    selectedPlatforms.includes(platform) || Boolean(results[platform]?.targetId),
+  );
+  const allSelectedScheduled = selectedPlatforms.length > 0 &&
+    selectedPlatforms.every((platform) => Boolean(form.schedule[platform]));
+  const someSelectedScheduled = selectedPlatforms.some((platform) => Boolean(form.schedule[platform]));
 
   async function confirmPublish() {
     setConfirmOpen(false);
@@ -1057,9 +1173,8 @@ export default function CreatePostPage() {
         uploads.push({ path, width: null, height: null, duration: null });
       }
 
-      const targets = selectedPlatforms.map((platform) => ({
-        platform,
-        settings: platform === "youtube"
+      const targets = selectedPlatforms.map((platform) => {
+        const platformSettings = platform === "youtube"
           ? {
               title: String(valueFor(platform, "title")),
               description: String(valueFor(platform, "description")),
@@ -1091,8 +1206,17 @@ export default function CreatePostPage() {
                   brandContent: form.tiktok.brandContent,
                   ownBrandContent: form.tiktok.ownBrandContent,
                   consent: form.tiktok.consent,
-                },
-      }));
+                };
+        return {
+          platform,
+          settings: {
+            ...platformSettings,
+            scheduledAt: form.schedule[platform]
+              ? new Date(form.schedule[platform]).toISOString()
+              : null,
+          },
+        };
+      });
       const response = await fetch("/api/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1109,7 +1233,12 @@ export default function CreatePostPage() {
       const created = await response.json() as {
         jobId?: string;
         dryRun?: boolean;
-        targets?: Array<{ id: string; platform: CreatePlatform; status: PublishStatus }>;
+        targets?: Array<{
+          id: string;
+          platform: CreatePlatform;
+          status: PublishStatus;
+          scheduled_at?: string | null;
+        }>;
         error?: string;
         reconnectUrl?: string;
       };
@@ -1121,11 +1250,21 @@ export default function CreatePostPage() {
       }
 
       setJobId(created.jobId);
+      try {
+        window.localStorage.setItem(activeJobStorageKey, created.jobId);
+      } catch (error) {
+        console.error("Could not save the active publishing job:", error);
+        setJobError("The post was created, but this browser could not save its status for later.");
+      }
       setResults(Object.fromEntries(created.targets.map((target) => [
         target.platform,
-        { targetId: target.id, status: target.status },
+        {
+          targetId: target.id,
+          status: target.status,
+          scheduledAt: target.scheduled_at,
+        },
       ])) as Partial<Record<CreatePlatform, PlatformResult>>);
-      await Promise.all(created.targets.map(async (target) => {
+      await Promise.all(created.targets.filter((target) => target.status !== "scheduled").map(async (target) => {
         try {
           const runResponse = await fetch(`/api/publish/${encodeURIComponent(target.id)}/run`, {
             method: "POST",
@@ -1202,9 +1341,12 @@ export default function CreatePostPage() {
   }
 
   function togglePlatform(platform: CreatePlatform, value: boolean) {
-    setJobId(null);
+    const hasScheduledTarget = Object.values(results).some((result) => result?.status === "scheduled");
+    clearPublishStateForDraft();
     setSelected((current) => ({ ...current, [platform]: value }));
-    setResults((current) => ({ ...current, [platform]: { status: "waiting", error: "" } }));
+    if (!hasScheduledTarget) {
+      setResults((current) => ({ ...current, [platform]: { status: "waiting", error: "" } }));
+    }
   }
 
   function renderCommonField(field: InfoField, title: string) {
@@ -1327,6 +1469,71 @@ export default function CreatePostPage() {
     );
   }
 
+  function renderDeliverySettings(platform: CreatePlatform) {
+    const limits = scheduleLimits();
+    const scheduledAt = form.schedule[platform];
+    const scheduleLocked = Boolean(jobId && results[platform]?.targetId);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
+    return (
+      <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3">
+        <div>
+          <h3 className="text-sm font-semibold">Publishing time</h3>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">Choose when this platform should publish automatically.</p>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={`${createPlatforms[platform].name} publishing time`}>
+          <button
+            type="button"
+            aria-pressed={!scheduledAt}
+            disabled={scheduleLocked}
+            onClick={() => patchForm((current) => ({
+              ...current,
+              schedule: { ...current.schedule, [platform]: "" },
+            }))}
+            className={`rounded-lg border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${!scheduledAt ? "border-emerald-600 bg-emerald-600/10 text-[var(--foreground)]" : "border-[var(--border)] hover:bg-[var(--surface)]"}`}
+          >
+            Publish now
+          </button>
+          <button
+            type="button"
+            aria-pressed={Boolean(scheduledAt)}
+            disabled={scheduleLocked}
+            onClick={() => patchForm((current) => ({
+              ...current,
+              schedule: {
+                ...current.schedule,
+                [platform]: current.schedule[platform] || limits.min,
+              },
+            }))}
+            className={`rounded-lg border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${scheduledAt ? "border-emerald-600 bg-emerald-600/10 text-[var(--foreground)]" : "border-[var(--border)] hover:bg-[var(--surface)]"}`}
+          >
+            Schedule
+          </button>
+        </div>
+        {scheduledAt && (
+          <label className="block">
+            <InfoLabel>Publish date and time</InfoLabel>
+            <input
+              type="datetime-local"
+              value={scheduledAt}
+              min={limits.min}
+              max={limits.max}
+              disabled={scheduleLocked}
+              onChange={(event) => patchForm((current) => ({
+                ...current,
+                schedule: { ...current.schedule, [platform]: event.target.value },
+              }))}
+              className={`${textFieldClass} disabled:cursor-not-allowed disabled:opacity-60`}
+            />
+            <p className="mt-1 text-[11px] text-[var(--muted)]">
+              Uses {timeZone}. Schedule at least 5 minutes ahead, up to 30 days.
+              {scheduleLocked ? " This publish job is already queued." : ""}
+            </p>
+          </label>
+        )}
+      </section>
+    );
+  }
+
   function renderPlatformSettings(platform: CreatePlatform) {
     const adapt = (
       <button
@@ -1349,6 +1556,7 @@ export default function CreatePostPage() {
       const tagText = tags.join(", ");
       return (
         <>
+          {renderDeliverySettings(platform)}
           <div className="flex items-center justify-between">
             <p className="text-xs text-[var(--muted)]">Adapt the common title, description and tags.</p>{adapt}
           </div>
@@ -1433,6 +1641,12 @@ export default function CreatePostPage() {
       const videoTitle = String(valueFor(platform, "title"));
       return (
         <>
+          {renderDeliverySettings(platform)}
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3">
+            <InfoLabel>Visibility</InfoLabel>
+            <p className="text-sm font-medium">Public</p>
+            <p className="mt-1 text-xs text-[var(--muted)]">The Facebook Page publishing API posts publicly; private visibility is not available here.</p>
+          </div>
           <div className="flex items-center justify-between">
             <p className="text-xs text-[var(--muted)]">Adapt the common title and description.</p>{adapt}
           </div>
@@ -1453,6 +1667,12 @@ export default function CreatePostPage() {
       const caption = platformCaption(platform);
       return (
         <>
+          {renderDeliverySettings(platform)}
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3">
+            <InfoLabel>Visibility</InfoLabel>
+            <p className="text-sm font-medium">Public</p>
+            <p className="mt-1 text-xs text-[var(--muted)]">Instagram publishing uses the professional account&apos;s public visibility; private visibility is not available here.</p>
+          </div>
           <div className="flex items-center justify-between">
             <p className="text-xs text-[var(--muted)]">Adapt the common information for Instagram.</p>{adapt}
           </div>
@@ -1499,6 +1719,7 @@ export default function CreatePostPage() {
       ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "PUBLIC_TO_EVERYONE"] as TikTokPrivacy[];
     return (
       <>
+        {renderDeliverySettings(platform)}
         <div className="flex items-center justify-between">
           <p className="text-xs text-[var(--muted)]">Adapt the common information for TikTok.</p>{adapt}
         </div>
@@ -1592,7 +1813,7 @@ export default function CreatePostPage() {
                     mediaUrls.current = [];
                     setMedia([]);
                     setThumbnail(null);
-                    setResults({});
+                    clearPublishStateForDraft();
                   }} className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)]">
                     Remove all
                   </button>
@@ -1800,15 +2021,15 @@ export default function CreatePostPage() {
                     )}
                     {selected[platform] && canUse && (
                       <>
-                        <details className="group mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
-                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold">
-                            Platform settings
-                            <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
-                          </summary>
-                          <div className="space-y-4 border-t border-[var(--border)] p-3">
-                            {renderPlatformSettings(platform)}
-                          </div>
-                        </details>
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={() => setSettingsPlatform(platform)}
+                          className="mt-3 inline-flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2.5 text-left text-sm font-semibold hover:bg-[var(--surface)]"
+                        >
+                          <span>Platform settings</span>
+                          <ChevronDown className="h-4 w-4 -rotate-90" aria-hidden="true" />
+                        </button>
                         {(validationByPlatform[platform] ?? platformErrors(platform)).length > 0 && (
                           <ul className="mt-2 space-y-1 text-xs text-amber-700 dark:text-amber-300">
                             {(validationByPlatform[platform] ?? platformErrors(platform)).map((message) => <li key={message}>• {message}</li>)}
@@ -1893,18 +2114,21 @@ export default function CreatePostPage() {
                 <p className="mt-1 text-xs text-[var(--muted)]">
                   {media.length === 0 ? "Text only" : `${media.length} ${mediaType === "video" ? "video" : `image${media.length === 1 ? "" : "s"}`}`}
                   {" · "}
-                  {selectedPlatforms.length ? selectedPlatforms.map((platform) => createPlatforms[platform].name).join(", ") : "No platforms selected"}
+                  {reviewPlatforms.length ? reviewPlatforms.map((platform) => createPlatforms[platform].name).join(", ") : "No platforms selected"}
                 </p>
               </div>
-              {selectedPlatforms.length > 0 && (
+              {reviewPlatforms.length > 0 && (
                 <div className="mt-3 space-y-2">
-                  {selectedPlatforms.map((platform) => {
+                  {reviewPlatforms.map((platform) => {
                     const result = results[platform] ?? { status: "waiting" as const };
+                    const plannedAt = result.status === "scheduled" || !result.targetId
+                      ? result.scheduledAt || form.schedule[platform]
+                      : null;
                     return (
                       <div key={platform} className="rounded-lg border border-[var(--border)] p-3">
                         <div className="flex items-center justify-between gap-2 text-sm">
                           <span className="font-semibold">{createPlatforms[platform].name}</span>
-                          <span className={`inline-flex items-center gap-1.5 text-xs ${result.status === "failed" ? "text-rose-700 dark:text-rose-300" : result.status === "published" || result.status === "published_privately" ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--muted)]"}`}>
+                          <span className={`inline-flex items-center gap-1.5 text-xs ${result.status === "failed" ? "text-rose-700 dark:text-rose-300" : result.status === "published" || result.status === "published_privately" ? "text-emerald-700 dark:text-emerald-300" : result.status === "scheduled" ? "text-amber-700 dark:text-amber-300" : "text-[var(--muted)]"}`}>
                             {result.status === "uploading" || result.status === "processing"
                               ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                               : result.status === "published" || result.status === "published_privately"
@@ -1917,6 +2141,12 @@ export default function CreatePostPage() {
                               : result.status[0].toLocaleUpperCase() + result.status.slice(1)}
                           </span>
                         </div>
+                        {plannedAt && (
+                          <p className="mt-1 text-xs text-[var(--muted)]">
+                            {result.status === "scheduled" ? "Scheduled for " : "Will publish at "}
+                            {formatScheduledTime(plannedAt)}
+                          </p>
+                        )}
                         {result.status === "published" && (
                           result.externalUrl ? (
                             <a href={result.externalUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
@@ -1970,7 +2200,15 @@ export default function CreatePostPage() {
                 className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {publishing && <LoaderCircle className="h-4 w-4 animate-spin" />}
-                {publishing ? "Preparing..." : dryRun ? "Start dry run" : "Publish"}
+                {publishing
+                  ? "Preparing..."
+                  : dryRun
+                    ? "Start dry run"
+                    : allSelectedScheduled
+                      ? "Schedule posts"
+                      : someSelectedScheduled
+                        ? "Publish and schedule"
+                        : "Publish"}
               </button>
               <p className="mt-2 text-center text-[11px] text-[var(--muted)]">
                 {dryRun
@@ -1983,21 +2221,103 @@ export default function CreatePostPage() {
         </div>
       </div>
 
+      {settingsPlatform && (
+        <div
+          className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/60 p-3 sm:p-6"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setSettingsPlatform(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="platform-settings-title"
+            className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] shadow-2xl"
+          >
+            <header className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-6">
+              <div>
+                <h2 id="platform-settings-title" className="text-lg font-bold">
+                  {createPlatforms[settingsPlatform].name} settings
+                </h2>
+                <p className="text-xs text-[var(--muted)]">Set publishing time, visibility, and platform-specific details.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsPlatform(null)}
+                aria-label="Close platform settings"
+                title="Close"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+            <div className="space-y-5 overflow-y-auto p-4 sm:p-6">
+              {jobId && results[settingsPlatform]?.targetId && (
+                <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                  This publish job is already saved. Changes here will not modify the queued post.
+                </p>
+              )}
+              {renderPlatformSettings(settingsPlatform)}
+              <section className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
+                <h3 className="text-sm font-semibold">More options on the official platform</h3>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {officialExtraSettings[settingsPlatform].description}
+                </p>
+                <a
+                  href={officialExtraSettings[settingsPlatform].href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex text-sm font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300"
+                >
+                  Open {officialExtraSettings[settingsPlatform].label}
+                </a>
+              </section>
+            </div>
+            <footer className="flex justify-end border-t border-[var(--border)] px-4 py-3 sm:px-6">
+              <button
+                type="button"
+                onClick={() => setSettingsPlatform(null)}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+              >
+                Done
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
+
       {confirmOpen && (
         <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/50 p-4" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) setConfirmOpen(false); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="publish-confirm-title" className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--foreground)] shadow-2xl">
             <h2 id="publish-confirm-title" className="text-lg font-bold">
-              Publish to {selectedPlatforms.map((platform) => createPlatforms[platform].name).join(", ")} now?
+              {allSelectedScheduled
+                ? `Schedule to ${selectedPlatforms.map((platform) => createPlatforms[platform].name).join(", ")}?`
+                : someSelectedScheduled
+                  ? "Confirm publishing times"
+                  : `Publish to ${selectedPlatforms.map((platform) => createPlatforms[platform].name).join(", ")} now?`}
             </h2>
             <p className="mt-2 text-sm text-[var(--muted)]">
               {dryRun
                 ? "This dry run uses mock publishers. No media or post data is sent to social platforms."
-                : "This will upload the selected media to the chosen social accounts and publish the post."}
+                : "This uploads the selected media and publishes each post at its chosen time."}
             </p>
+            <ul className="mt-3 space-y-1 text-sm">
+              {selectedPlatforms.map((platform) => (
+                <li key={platform} className="flex justify-between gap-3">
+                  <span>{createPlatforms[platform].name}</span>
+                  <span className="text-right text-[var(--muted)]">
+                    {form.schedule[platform]
+                      ? formatScheduledTime(new Date(form.schedule[platform]).toISOString())
+                      : "Publish now"}
+                  </span>
+                </li>
+              ))}
+            </ul>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setConfirmOpen(false)} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold hover:bg-[var(--surface-muted)]">Cancel</button>
               <button type="button" onClick={() => void confirmPublish()} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
-                {dryRun ? "Confirm dry run" : "Publish now"}
+                {dryRun ? "Confirm dry run" : allSelectedScheduled ? "Schedule posts" : "Confirm"}
               </button>
             </div>
           </section>

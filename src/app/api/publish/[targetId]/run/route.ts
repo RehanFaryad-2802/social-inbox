@@ -339,19 +339,21 @@ async function executeTarget(targetId: string, userId: string) {
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ targetId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const cronSecret = process.env.CRON_SECRET;
+  const cronAuthorized = Boolean(cronSecret) &&
+    request.headers.get("authorization") === `Bearer ${cronSecret}`;
+  const session = cronAuthorized ? null : await getServerSession(authOptions);
+  if (!cronAuthorized && !session?.user?.id) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
-  const userId = session.user.id;
   const { targetId } = await context.params;
   const supabase = getSupabaseAdmin();
   const { data: target, error: targetError } = await supabase
     .from("publish_targets")
-    .select("id,job_id,status")
+    .select("id,job_id,status,scheduled_at")
     .eq("id", targetId)
     .maybeSingle();
   if (targetError || !target) {
@@ -359,20 +361,40 @@ export async function POST(
   }
   const { data: job, error: jobError } = await supabase
     .from("publish_jobs")
-    .select("id")
+    .select("id,user_id")
     .eq("id", target.job_id)
-    .eq("user_id", userId)
     .maybeSingle();
-  if (jobError || !job) {
+  if (jobError || !job || (!cronAuthorized && job.user_id !== session?.user?.id)) {
     return NextResponse.json({ error: "Publish target not found." }, { status: 404 });
   }
-  const { data: claimed, error: claimError } = await supabase
+  const userId = job.user_id;
+  const now = new Date().toISOString();
+  if (cronAuthorized && (
+    target.status !== "scheduled" ||
+    !target.scheduled_at ||
+    target.scheduled_at > now
+  )) {
+    return NextResponse.json({ error: "This scheduled post is not due yet." }, { status: 409 });
+  }
+  const claimQuery = supabase
     .from("publish_targets")
-    .update({ status: "uploading", error: null, updated_at: new Date().toISOString() })
-    .eq("id", targetId)
-    .in("status", ["waiting", "failed"])
-    .select("id")
-    .maybeSingle();
+    .update({
+      status: "uploading",
+      scheduled_at: null,
+      error: null,
+      updated_at: now,
+    })
+    .eq("id", targetId);
+  const { data: claimed, error: claimError } = cronAuthorized
+    ? await claimQuery
+      .eq("status", "scheduled")
+      .lte("scheduled_at", now)
+      .select("id")
+      .maybeSingle()
+    : await claimQuery
+      .in("status", ["waiting", "failed"])
+      .select("id")
+      .maybeSingle();
   if (claimError) {
     return NextResponse.json({ error: "Could not start this publish target." }, { status: 503 });
   }

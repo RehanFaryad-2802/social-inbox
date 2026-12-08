@@ -41,8 +41,9 @@ create table if not exists public.publish_targets (
   platform text not null check (platform in ('youtube', 'facebook', 'instagram', 'tiktok')),
   account_id text not null,
   settings jsonb not null default '{}'::jsonb,
+  scheduled_at timestamptz,
   status text not null default 'waiting'
-    check (status in ('waiting', 'uploading', 'processing', 'published', 'failed')),
+    check (status in ('waiting', 'scheduled', 'uploading', 'processing', 'published', 'failed')),
   external_id text,
   external_url text,
   error text,
@@ -51,13 +52,18 @@ create table if not exists public.publish_targets (
 );
 
 alter table public.publish_targets
+  add column if not exists scheduled_at timestamptz;
+alter table public.publish_targets
   drop constraint if exists publish_targets_status_check;
 alter table public.publish_targets
   add constraint publish_targets_status_check
-  check (status in ('waiting', 'uploading', 'processing', 'published', 'published_privately', 'failed'));
+  check (status in ('waiting', 'scheduled', 'uploading', 'processing', 'published', 'published_privately', 'failed'));
 
 create index if not exists publish_targets_job_status_idx
   on public.publish_targets (job_id, status);
+create index if not exists publish_targets_scheduled_due_idx
+  on public.publish_targets (scheduled_at)
+  where status = 'scheduled';
 
 create table if not exists public.publish_media_uploads (
   id uuid primary key default gen_random_uuid(),

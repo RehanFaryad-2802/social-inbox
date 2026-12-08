@@ -53,7 +53,7 @@ export async function GET(
     }
     const { data: targets, error: targetsError } = await supabase
       .from("publish_targets")
-      .select("id,platform,status,external_id,external_url,error,updated_at")
+      .select("id,platform,status,scheduled_at,external_id,external_url,error,updated_at")
       .eq("job_id", jobId)
       .order("updated_at", { ascending: true });
     if (targetsError) throw new Error(`Could not load publish targets. (${targetsError.message})`);
@@ -66,6 +66,7 @@ export async function GET(
         id: target.id,
         platform: target.platform,
         status: target.status,
+        scheduledAt: target.scheduled_at,
         externalId: target.external_id,
         externalUrl: target.external_url,
         error: parseError(target.error),

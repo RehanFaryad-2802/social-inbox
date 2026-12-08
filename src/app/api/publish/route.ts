@@ -13,6 +13,7 @@ const googleUploadScope = "https://www.googleapis.com/auth/youtube.upload";
 const facebookPublishScopes = ["pages_manage_posts", "pages_read_engagement"];
 const instagramPublishScopes = ["instagram_basic", "instagram_content_publish", "pages_read_engagement"];
 const tiktokPublishScope = "video.publish";
+const maximumScheduleLeadMs = 30 * 24 * 60 * 60 * 1000;
 
 type UploadMetadata = {
   path: string;
@@ -96,6 +97,19 @@ function parseRequest(value: unknown): PublishRequest | null {
 function mediaTypeFor(media: PublishMediaFile[]) {
   if (media.some((item) => item.type === "video" && item.role === "media")) return "video";
   return media.some((item) => item.role === "media") ? "images" : "text";
+}
+
+function parseScheduledAt(value: unknown): { scheduledAt: string | null; error?: string } {
+  if (value === undefined || value === null || value === "") return { scheduledAt: null };
+  if (typeof value !== "string") return { scheduledAt: null, error: "Choose a valid scheduled time." };
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp) || timestamp <= Date.now() + 60_000) {
+    return { scheduledAt: null, error: "Scheduled posts must be at least one minute in the future." };
+  }
+  if (timestamp > Date.now() + maximumScheduleLeadMs) {
+    return { scheduledAt: null, error: "Posts can only be scheduled up to 30 days ahead." };
+  }
+  return { scheduledAt: new Date(timestamp).toISOString() };
 }
 
 function validateMedia(media: PublishMediaFile[]) {
@@ -395,6 +409,7 @@ export async function POST(request: Request) {
     const mediaError = validateMedia(media);
     if (mediaError) return NextResponse.json({ error: mediaError }, { status: 400 });
     const mediaType = mediaTypeFor(media);
+    const scheduledAtByPlatform = new Map<CreatePlatform, string | null>();
     for (const target of input.targets) {
       const validation = target.platform === "youtube"
         ? validateYoutubeSettings(target.settings, media)
@@ -407,6 +422,9 @@ export async function POST(request: Request) {
       if (!dryRun && target.platform === "youtube" && mediaType !== "video") {
         return NextResponse.json({ error: "YouTube publishing requires a video." }, { status: 400 });
       }
+      const schedule = parseScheduledAt(target.settings.scheduledAt);
+      if (schedule.error) return NextResponse.json({ error: schedule.error }, { status: 400 });
+      scheduledAtByPlatform.set(target.platform, schedule.scheduledAt);
     }
 
     const jobId = randomUUID();
@@ -417,7 +435,8 @@ export async function POST(request: Request) {
         ? String(target.settings.pageId)
         : platformAccounts.get(target.platform)?.providerAccountId ?? session.user.id,
       settings: { ...target.settings, dryRun },
-      status: "waiting",
+      scheduled_at: scheduledAtByPlatform.get(target.platform),
+      status: scheduledAtByPlatform.get(target.platform) ? "scheduled" : "waiting",
     }));
     const { error: jobError } = await supabase.from("publish_jobs").insert({
       id: jobId,
@@ -431,9 +450,21 @@ export async function POST(request: Request) {
     }
 
     if (paths.length > 0) {
+      const latestSchedule = Math.max(
+        0,
+        ...Array.from(scheduledAtByPlatform.values())
+          .filter((scheduledAt): scheduledAt is string => scheduledAt !== null)
+          .map((scheduledAt) => Date.parse(scheduledAt)),
+      );
+      const uploadExpiry = latestSchedule
+        ? new Date(latestSchedule + 24 * 60 * 60 * 1000).toISOString()
+        : undefined;
       const { data: claimedUploads, error: claimError } = await supabase
         .from("publish_media_uploads")
-        .update({ job_id: jobId })
+        .update({
+          job_id: jobId,
+          ...(uploadExpiry ? { expires_at: uploadExpiry } : {}),
+        })
         .eq("user_id", session.user.id)
         .is("job_id", null)
         .in("storage_path", paths)
@@ -447,7 +478,7 @@ export async function POST(request: Request) {
     const { data: insertedTargets, error: targetError } = await supabase
       .from("publish_targets")
       .insert(storedTargets)
-      .select("id,platform,status");
+      .select("id,platform,status,scheduled_at");
     if (targetError || !insertedTargets) {
       await supabase.from("publish_jobs").delete().eq("id", jobId);
       return NextResponse.json({ error: `Could not create publish targets. (${targetError?.message || "No targets were returned."})` }, { status: 503 });
