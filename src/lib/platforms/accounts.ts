@@ -9,6 +9,7 @@ type AccountRow = {
   access_token_encrypted: string;
   refresh_token_encrypted: string | null;
   expires_at: number | null;
+  scopes: string[] | null;
   metadata: Record<string, unknown>;
 };
 
@@ -19,7 +20,7 @@ export async function getAccounts(
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("connected_accounts")
-    .select("user_id,platform,provider_account_id,access_token_encrypted,refresh_token_encrypted,expires_at,metadata")
+    .select("user_id,platform,provider_account_id,access_token_encrypted,refresh_token_encrypted,expires_at,scopes,metadata")
     .eq("user_id", userId)
     .eq("platform", platform);
 
@@ -33,6 +34,7 @@ export async function getAccounts(
       ? decryptToken(row.refresh_token_encrypted)
       : undefined,
     expiresAt: row.expires_at ?? undefined,
+    scopes: row.scopes ?? [],
     metadata: row.metadata ?? {},
   }));
 }

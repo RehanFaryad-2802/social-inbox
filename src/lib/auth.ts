@@ -14,7 +14,7 @@ export const authOptions: NextAuthOptions = {
       authorization: {
         params: {
           scope:
-            "openid email profile https://www.googleapis.com/auth/youtube.force-ssl",
+            "openid email profile https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl",
           access_type: "offline",
           prompt: "consent",
           include_granted_scopes: "true",
@@ -29,6 +29,7 @@ export const authOptions: NextAuthOptions = {
         params: {
           scope: [
             "pages_show_list",
+            "pages_manage_posts",
             "pages_read_engagement",
             "pages_read_user_content",
             "pages_manage_engagement",

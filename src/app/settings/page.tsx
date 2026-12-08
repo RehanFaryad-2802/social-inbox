@@ -30,6 +30,8 @@ type ConnectionSummary = {
   platform: PlatformName;
   connected: boolean;
   status: ConnectionStatus;
+  publishingReady?: boolean;
+  publishingMessage?: string;
   accountName?: string;
   statusMessage?: string;
   error?: string;
@@ -311,6 +313,11 @@ export default function SettingsPage() {
       setSaving(false);
       return;
     }
+    if (changedSettings.publishDryRun !== undefined && (localOnly || !storageAvailable)) {
+      setError("Dry run needs server-side settings storage. Apply supabase/publish_jobs.sql and try again.");
+      setSaving(false);
+      return;
+    }
     try {
       if (localOnly || !storageAvailable) {
         const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
@@ -333,10 +340,14 @@ export default function SettingsPage() {
           itemsPerPage: nextSettings.itemsPerPage,
           theme: nextSettings.theme,
           avatarStyle: nextSettings.avatarStyle,
+          publishDryRun: nextSettings.publishDryRun,
         }),
       });
       const result = await response.json() as SettingsResponse;
       if (response.status === 503) {
+        if (changedSettings.publishDryRun !== undefined) {
+          throw new Error(result.error || "Apply supabase/publish_jobs.sql before changing Dry run.");
+        }
         const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
         setSettings(localSettings);
         setStorageAvailable(false);
@@ -363,6 +374,11 @@ export default function SettingsPage() {
       }
     } catch (cause) {
       if (cause instanceof TypeError && userId) {
+        if (changedSettings.publishDryRun !== undefined) {
+          setError("Dry run could not be saved to the server. Check your connection and try again.");
+          setSaving(false);
+          return;
+        }
         try {
           const localSettings = saveLocalSettings(userId, changedSettings, nextSettings);
           setSettings(localSettings);
@@ -663,6 +679,30 @@ export default function SettingsPage() {
             </div>
           </section>
 
+          <section className="app-card p-4 sm:p-6">
+            <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">Publishing</h2>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>
+                <span className="block font-medium">Dry run</span>
+                <span className="mt-1 block text-xs text-[var(--muted)]">
+                  Use mock publishers. No posts are sent to social platforms.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.publishDryRun}
+                onChange={(event) => update({ publishDryRun: event.target.checked })}
+                disabled={saving}
+                aria-label="Dry run"
+              />
+            </label>
+            {!settings.publishDryRun && (
+              <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+                Dry run is off. Publishing sends posts to the selected connected account after confirmation.
+              </p>
+            )}
+          </section>
+
           {/* Display Section */}
           <section className="app-card p-4 sm:p-6">
             <h2 className="mb-3 border-b border-[var(--border)] pb-3 text-lg font-semibold">Display</h2>
@@ -926,7 +966,9 @@ export default function SettingsPage() {
                         : connection?.status === "unavailable"
                           ? "Error"
                           : "Not connected";
-                  const needsReconnect = connection?.status === "token_expired" || connection?.status === "no_page";
+                  const needsReconnect = connection?.status === "token_expired" ||
+                    connection?.status === "no_page" ||
+                    connection?.publishingReady === false;
                   return (
                     <li key={platform} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3">
                       <div className="flex min-w-0 items-center gap-2">
@@ -934,7 +976,8 @@ export default function SettingsPage() {
                         <div className="min-w-0">
                           <p className="text-sm font-semibold capitalize text-[var(--foreground)]">{platform}</p>
                           <p className="text-xs text-[var(--muted)]">
-                            {connection?.status === "no_page" ? "Needs a Facebook Page" : connection?.status === "token_expired" ? "Connection expired" : connection?.accountName || label}
+                            {connection?.publishingMessage ||
+                              (connection?.status === "no_page" ? "Needs a Facebook Page" : connection?.status === "token_expired" ? "Connection expired" : connection?.accountName || label)}
                           </p>
                           {(connection?.error || connection?.statusMessage) && (
                             <ErrorDetails message={connection.error || connection.statusMessage || ""} />

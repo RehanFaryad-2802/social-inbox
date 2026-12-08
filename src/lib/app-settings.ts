@@ -175,6 +175,7 @@ export type AppSettings = {
   avatarStyle: AvatarStyle;
   aiSuggestionsEnabled: boolean;
   aiConsentAccepted: boolean;
+  publishDryRun: boolean;
   aiStyle: AiReplyStyleSettings;
   filterDefaults: FilterDefaults;
 };
@@ -188,6 +189,7 @@ export const defaultAppSettings: AppSettings = {
   avatarStyle: "initials",
   aiSuggestionsEnabled: false,
   aiConsentAccepted: false,
+  publishDryRun: false,
   aiStyle: defaultAiReplyStyle,
   filterDefaults: defaultFilterDefaults,
 };
@@ -271,6 +273,7 @@ export function appSettingsFromRow(row: Record<string, unknown> | null): AppSett
       : "initials",
     aiSuggestionsEnabled: row.ai_suggestions_enabled === true,
     aiConsentAccepted: row.ai_consent_accepted === true,
+    publishDryRun: row.publish_dry_run === true,
     aiStyle: normalizeAiReplyStyle(row.ai_style),
     filterDefaults: isFilterDefaults(row.filter_defaults)
       ? row.filter_defaults
@@ -293,6 +296,7 @@ export function isAppSettings(value: unknown): value is AppSettings {
       settings.avatarStyle === "colorful") &&
     typeof settings.aiSuggestionsEnabled === "boolean" &&
     typeof settings.aiConsentAccepted === "boolean" &&
+    typeof settings.publishDryRun === "boolean" &&
     isAiReplyStyle(settings.aiStyle) &&
     isFilterDefaults(settings.filterDefaults)
   );
@@ -313,6 +317,7 @@ export function mergeAppSettings(
     "avatarStyle",
     "aiSuggestionsEnabled",
     "aiConsentAccepted",
+    "publishDryRun",
     "aiStyle",
     "filterDefaults",
   ]);

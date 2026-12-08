@@ -81,6 +81,7 @@ export type AccountContext = {
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number;
+  scopes: string[];
   metadata: Record<string, unknown>;
 };
 

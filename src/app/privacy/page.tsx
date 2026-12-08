@@ -45,6 +45,19 @@ export default function PrivacyPage() {
           </section>
 
           <section>
+            <h2 className="text-lg font-semibold">Post media and publishing</h2>
+            <p className="mt-2">
+              When you choose to publish, media is uploaded directly to a private
+              storage bucket and temporarily retained for processing and retries.
+              Media is deleted when all selected targets publish successfully,
+              or within 24 hours of upload. A short-lived, job-bound URL lets the
+              selected platform retrieve the media; it expires after one hour.
+              The optional Dry run setting uses mock publishers and does not send
+              media or posts to social platforms.
+            </p>
+          </section>
+
+          <section>
             <h2 className="text-lg font-semibold">Your choices and deletion</h2>
             <p className="mt-2">
               The owner can disconnect any connected account from the
@@ -69,6 +82,11 @@ export default function PrivacyPage() {
               The selected conversation and saved AI reply style preferences are sanitized before being sent. Email addresses, phone numbers, links, and token-like values are redacted; account tokens and identifiers are not sent.
               The style preview sends only a made-up YouTube comment and the style preferences being tested.
               Social Inbox does not log conversation text or style preferences and keeps generated replies in its private server cache for up to 10 minutes.
+            </p>
+            <p className="mt-2">
+              Create-post AI suggestions send only your text notes, current text
+              fields, target platform, media type, and saved AI style preferences
+              to the configured AI provider. Media files are never sent to AI.
             </p>
           </section>
 

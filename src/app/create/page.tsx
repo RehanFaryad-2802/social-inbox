@@ -56,6 +56,7 @@ type CreateForm = {
 };
 
 type MediaItem = {
+  id: string;
   file: File;
   url: string;
   type: "video" | "image";
@@ -68,17 +69,26 @@ type Connection = {
   platform: string;
   connected: boolean;
   status?: string;
+  publishingReady?: boolean;
+  publishingMessage?: string;
   accountName?: string;
 };
 
 type FacebookPage = { id: string; name: string };
 type PublishStatus = "waiting" | "uploading" | "processing" | "published" | "failed";
-type PlatformResult = { status: PublishStatus; error: string };
+type PlatformResult = {
+  status: PublishStatus;
+  targetId?: string;
+  message?: string;
+  error?: string;
+  reconnectUrl?: string | null;
+  externalUrl?: string | null;
+};
 
 const initialForm: CreateForm = {
   common: { title: "", description: "", tags: [], notes: "", pendingTag: "" },
   overrides: {},
-  youtube: { category: "22", visibility: "public", madeForKids: null, playlist: "" },
+  youtube: { category: "22", visibility: "private", madeForKids: null, playlist: "" },
   facebook: { pageId: "" },
   instagram: { coverFrame: "", altText: "" },
   tiktok: {
@@ -127,7 +137,7 @@ function readFormDraft(): CreateForm {
       overrides,
       youtube: {
         category: typeof youtube.category === "string" ? youtube.category : initialForm.youtube.category,
-        visibility: youtube.visibility === "unlisted" || youtube.visibility === "private" ? youtube.visibility : "public",
+        visibility: youtube.visibility === "public" || youtube.visibility === "unlisted" ? youtube.visibility : "private",
         madeForKids: typeof youtube.madeForKids === "boolean" ? youtube.madeForKids : null,
         playlist: typeof youtube.playlist === "string" ? youtube.playlist : "",
       },
@@ -157,13 +167,19 @@ function mediaTypeFor(media: MediaItem[]): CreateMediaType {
 }
 
 function imageMimeFor(file: File) {
-  if (file.type === "image/jpg") return "image/jpeg";
-  if (file.type) return file.type;
+  if (file.type === "image/jpeg" || file.type === "image/jpg") return "image/jpeg";
+  if (file.type === "image/png" || file.type === "image/webp") return file.type;
   const extension = file.name.split(".").pop()?.toLowerCase();
   if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
   if (extension === "png") return "image/png";
   if (extension === "webp") return "image/webp";
   return "";
+}
+
+function videoMimeFor(file: File) {
+  if (file.type === "video/mp4" || file.type === "video/quicktime") return file.type;
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  return extension === "mov" ? "video/quicktime" : extension === "mp4" ? "video/mp4" : "";
 }
 
 function formatBytes(bytes: number) {
@@ -202,8 +218,47 @@ function mediaUnavailableReason(platform: CreatePlatform, media: MediaItem[]) {
   return "";
 }
 
-function delay(milliseconds: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+async function uploadToSignedUrl(
+  file: File,
+  contentType: string,
+  role: "media" | "thumbnail",
+  onProgress: (progress: number) => void,
+) {
+  const signedResponse = await fetch("/api/upload/sign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileName: file.name,
+      contentType,
+      size: file.size,
+      role,
+    }),
+  });
+  const signed = await signedResponse.json() as { uploadUrl?: string; path?: string; error?: string };
+  if (!signedResponse.ok || !signed.uploadUrl || !signed.path) {
+    throw new Error(signed.error || "Could not prepare a direct media upload.");
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", signed.uploadUrl as string);
+    request.setRequestHeader("Content-Type", contentType);
+    request.setRequestHeader("x-upsert", "false");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onerror = () => reject(new Error("The direct upload to private storage failed."));
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) {
+        onProgress(100);
+        resolve();
+      } else {
+        reject(new Error(`Private storage rejected the media upload (HTTP ${request.status}).`));
+      }
+    };
+    request.send(file);
+  });
+  return signed.path;
 }
 
 function InfoLabel({
@@ -321,19 +376,42 @@ export default function CreatePostPage() {
   const [publishing, setPublishing] = useState(false);
   const [results, setResults] = useState<Partial<Record<CreatePlatform, PlatformResult>>>({});
   const [detailsOpen, setDetailsOpen] = useState<Partial<Record<CreatePlatform, boolean>>>({});
+  const [dryRun, setDryRun] = useState(false);
+  const [publishSettingsError, setPublishSettingsError] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobError, setJobError] = useState("");
+  const [jobReconnectUrl, setJobReconnectUrl] = useState("");
+  const [pollAgain, setPollAgain] = useState(0);
   const mediaType = mediaTypeFor(media);
   const mediaCandidates = useMemo(
     () => createPlatformNames.filter((platform) => !mediaUnavailableReason(platform, media)),
     [media],
   );
   const selectedPlatforms = useMemo(
-    () => createPlatformNames.filter((platform) => selected[platform] && mediaCandidates.includes(platform)),
-    [mediaCandidates, selected],
+    () => createPlatformNames.filter((platform) => {
+      const connection = connections.find((item) => item.platform === platform);
+      const connected = connection?.connected === true && connection.status === "connected";
+      const readyForLive = (platform === "youtube" || platform === "facebook") &&
+        connection?.publishingReady === true;
+      return selected[platform] &&
+        mediaCandidates.includes(platform) &&
+        connected &&
+        (dryRun || readyForLive);
+    }),
+    [connections, dryRun, mediaCandidates, selected],
   );
   const facebookConnection = connections.find((item) => item.platform === "facebook");
   const connected = (platform: CreatePlatform) => {
     const connection = connections.find((item) => item.platform === platform);
     return connection?.connected === true && (connection.status === undefined || connection.status === "connected");
+  };
+  const canSelectPlatform = (platform: CreatePlatform) => {
+    if (!connected(platform)) return false;
+    if (dryRun) return true;
+    const connection = connections.find((item) => item.platform === platform);
+    return (platform === "youtube" || platform === "facebook") &&
+      connection?.publishingReady === true;
   };
   const selectedPage = facebookPages.find((page) => page.id === form.facebook.pageId);
 
@@ -383,6 +461,31 @@ export default function CreatePostPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void fetch("/api/settings", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as {
+          settings?: { publishDryRun?: boolean };
+          error?: string;
+          warning?: string;
+        };
+        if (!response.ok) throw new Error(result.error || "Could not load publishing settings.");
+        if (!active) return;
+        setDryRun(result.settings?.publishDryRun === true);
+        setPublishSettingsError(result.warning || "");
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setDryRun(false);
+          setPublishSettingsError(error instanceof Error ? error.message : "Could not load publishing settings.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!facebookConnection?.connected || facebookConnection.status !== "connected") {
       setFacebookPages([]);
       return;
@@ -411,12 +514,16 @@ export default function CreatePostPage() {
       for (const platform of createPlatformNames) {
         const connection = connections.find((item) => item.platform === platform);
         const platformConnected = connection?.connected === true &&
-          (connection.status === undefined || connection.status === "connected");
+          connection.status === "connected" &&
+          (dryRun || (
+            (platform === "youtube" || platform === "facebook") &&
+            connection.publishingReady === true
+          ));
         if (!mediaCandidates.includes(platform) || !platformConnected) next[platform] = false;
       }
       return next;
     });
-  }, [mediaCandidates, connections]);
+  }, [dryRun, mediaCandidates, connections]);
 
   useEffect(() => {
     if (selectedPlatforms.length === 0) {
@@ -426,11 +533,66 @@ export default function CreatePostPage() {
     }
   }, [previewPlatform, selectedPlatforms]);
 
+  useEffect(() => {
+    if (!jobId) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/publish/${encodeURIComponent(jobId)}`, {
+          cache: "no-store",
+        });
+        const result = await response.json() as {
+          targets?: Array<{
+            id: string;
+            platform: CreatePlatform;
+            status: PublishStatus;
+            externalUrl?: string | null;
+            error?: { message: string; details: string; reconnect: boolean } | null;
+            reconnectUrl?: string | null;
+          }>;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error || "Could not refresh publish status.");
+        if (!active) return;
+        const nextResults: Partial<Record<CreatePlatform, PlatformResult>> = {};
+        for (const target of result.targets ?? []) {
+          nextResults[target.platform] = {
+            targetId: target.id,
+            status: target.status,
+            message: target.error?.message,
+            error: target.error?.details,
+            reconnectUrl: target.reconnectUrl,
+            externalUrl: target.externalUrl,
+          };
+        }
+        setResults(nextResults);
+        const complete = (result.targets ?? []).length > 0 &&
+          result.targets!.every((target) => target.status === "published" || target.status === "failed");
+        if (complete) {
+          setPublishing(false);
+          if (timer !== undefined) window.clearInterval(timer);
+        }
+      } catch (error) {
+        if (active) setJobError(error instanceof Error ? error.message : "Could not refresh publish status.");
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 3000);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [jobId, pollAgain]);
+
   const patchForm = (update: (current: CreateForm) => CreateForm) => {
+    setJobId(null);
+    setResults({});
     setForm((current) => update(current));
   };
 
   function setCommon(field: InfoField, value: string | string[]) {
+    setJobId(null);
+    setResults({});
     patchForm((current) => ({
       ...current,
       common: { ...current.common, [field]: value },
@@ -438,6 +600,8 @@ export default function CreatePostPage() {
   }
 
   function updateOverride(platform: CreatePlatform, field: InfoField, value: string | string[]) {
+    setJobId(null);
+    setResults({});
     patchForm((current) => ({
       ...current,
       overrides: {
@@ -460,7 +624,15 @@ export default function CreatePostPage() {
 
   async function inspectFile(file: File, type: MediaItem["type"]): Promise<MediaItem> {
     const url = URL.createObjectURL(file);
-    const item: MediaItem = { file, url, type, width: null, height: null, duration: null };
+    const item: MediaItem = {
+      id: crypto.randomUUID(),
+      file,
+      url,
+      type,
+      width: null,
+      height: null,
+      duration: null,
+    };
     if (type === "image") {
       await new Promise<void>((resolve) => {
         const image = new window.Image();
@@ -512,7 +684,9 @@ export default function CreatePostPage() {
       setMediaError(`The video must be no larger than ${formatBytes(uploadLimits.videoBytes)}.`);
       return;
     }
-    if (images.length > uploadLimits.images) {
+    const appendImages = videos.length === 0 && mediaType === "images";
+    const imageCount = images.length + (appendImages ? media.length : 0);
+    if (imageCount > uploadLimits.images) {
       setMediaError(`Choose no more than ${uploadLimits.images} images.`);
       return;
     }
@@ -524,11 +698,18 @@ export default function CreatePostPage() {
     const prepared = await Promise.all(files.map((file) =>
       inspectFile(file, videos.length ? "video" : "image"),
     ));
-    mediaUrls.current.forEach((url) => URL.revokeObjectURL(url));
-    mediaUrls.current = prepared.map((item) => item.url);
-    setMedia(prepared);
+    const nextMedia = appendImages ? [...media, ...prepared] : prepared;
+    const retainedUrls = new Set(nextMedia.map((item) => item.url));
+    mediaUrls.current
+      .filter((url) => !retainedUrls.has(url))
+      .forEach((url) => URL.revokeObjectURL(url));
+    mediaUrls.current = nextMedia.map((item) => item.url);
+    setMedia(nextMedia);
     setThumbnail(null);
     setResults({});
+    setJobId(null);
+    setJobError("");
+    setUploadProgress({});
   }
 
   function removeMedia(index: number) {
@@ -537,6 +718,8 @@ export default function CreatePostPage() {
     mediaUrls.current = mediaUrls.current.filter((url) => url !== removed?.url);
     setMedia((current) => current.filter((_, itemIndex) => itemIndex !== index));
     setResults({});
+    setJobId(null);
+    setUploadProgress({});
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
@@ -652,7 +835,19 @@ export default function CreatePostPage() {
     }
     if (platform === "facebook") {
       if (!form.facebook.pageId || !selectedPage) errors.push("Choose a Facebook Page.");
-      if (mediaType === "text" && !String(valueFor(platform, "description")).trim()) errors.push("Add text for this post.");
+      const message = String(valueFor(platform, "description"));
+      if (mediaType === "text" && !message.trim()) errors.push("Add text for this post.");
+      if (message.length > (createPlatforms.facebook.limits.description ?? 0)) {
+        errors.push(`Facebook Page text must be ${createPlatforms.facebook.limits.description} characters or fewer.`);
+      }
+      if (mediaType === "video" && String(valueFor(platform, "title")).length > (createPlatforms.facebook.limits.videoTitle ?? 0)) {
+        errors.push(`Facebook video titles must be ${createPlatforms.facebook.limits.videoTitle} characters or fewer.`);
+      }
+      const photos = media.filter((item) => item.type === "image");
+      if (photos.some((item) =>
+        !["image/jpeg", "image/png"].includes(imageMimeFor(item.file)) ||
+        item.file.size > (createPlatforms.facebook.limits.photoBytes ?? 0),
+      )) errors.push(`Facebook Page photos must be JPEG or PNG and no larger than ${formatBytes(createPlatforms.facebook.limits.photoBytes ?? 0)} each.`);
     }
     if (platform === "instagram") {
       const caption = platformCaption(platform);
@@ -680,44 +875,179 @@ export default function CreatePostPage() {
   ) as Partial<Record<CreatePlatform, string[]>>;
   const canPublish = selectedPlatforms.length > 0 &&
     !publishing &&
+    !jobId &&
     selectedPlatforms.every((platform) => (validationByPlatform[platform] ?? []).length === 0);
-
-  async function runMockPlatform(platform: CreatePlatform) {
-    setResults((current) => ({ ...current, [platform]: { status: "uploading", error: "" } }));
-    try {
-      await delay(1000);
-      setResults((current) => ({ ...current, [platform]: { status: "processing", error: "" } }));
-      await delay(1000);
-      setResults((current) => ({ ...current, [platform]: { status: "published", error: "" } }));
-    } catch (error) {
-      setResults((current) => ({
-        ...current,
-        [platform]: {
-          status: "failed",
-          error: error instanceof Error ? error.message : "The mock publish failed.",
-        },
-      }));
-    }
-  }
 
   async function confirmPublish() {
     setConfirmOpen(false);
     setPublishing(true);
+    setJobError("");
+    setJobReconnectUrl("");
     setResults(Object.fromEntries(
       selectedPlatforms.map((platform) => [platform, { status: "waiting", error: "" }]),
     ) as Partial<Record<CreatePlatform, PlatformResult>>);
     try {
-      await Promise.all(selectedPlatforms.map((platform) => runMockPlatform(platform)));
+      const uploads: Array<{
+        path: string;
+        width: number | null;
+        height: number | null;
+        duration: number | null;
+      }> = [];
+      for (const item of media) {
+        const contentType = item.type === "video" ? videoMimeFor(item.file) : imageMimeFor(item.file);
+        const path = await uploadToSignedUrl(
+          item.file,
+          contentType,
+          "media",
+          (progress) => setUploadProgress((current) => ({ ...current, [item.id]: progress })),
+        );
+        uploads.push({
+          path,
+          width: item.width,
+          height: item.height,
+          duration: item.duration,
+        });
+      }
+      if (thumbnail) {
+        const path = await uploadToSignedUrl(
+          thumbnail,
+          imageMimeFor(thumbnail),
+          "thumbnail",
+          (progress) => setUploadProgress((current) => ({ ...current, thumbnail: progress })),
+        );
+        uploads.push({ path, width: null, height: null, duration: null });
+      }
+
+      const targets = selectedPlatforms.map((platform) => ({
+        platform,
+        settings: platform === "youtube"
+          ? {
+              title: String(valueFor(platform, "title")),
+              description: String(valueFor(platform, "description")),
+              tags: valueFor(platform, "tags") as string[],
+              category: form.youtube.category,
+              visibility: form.youtube.visibility,
+              madeForKids: form.youtube.madeForKids,
+              playlist: form.youtube.playlist.trim(),
+            }
+          : platform === "facebook"
+            ? {
+                pageId: form.facebook.pageId,
+                message: String(valueFor(platform, "description")),
+                videoTitle: mediaType === "video" ? String(valueFor(platform, "title")) : "",
+              }
+            : {},
+      }));
+      const response = await fetch("/api/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          common: {
+            title: form.common.title,
+            description: form.common.description,
+            tags: form.common.tags,
+          },
+          uploads,
+          targets,
+        }),
+      });
+      const created = await response.json() as {
+        jobId?: string;
+        dryRun?: boolean;
+        targets?: Array<{ id: string; platform: CreatePlatform; status: PublishStatus }>;
+        error?: string;
+        reconnectUrl?: string;
+      };
+      if (!response.ok || !created.jobId || !created.targets) {
+        setJobError(created.error || "Could not create the publish job.");
+        setJobReconnectUrl(created.reconnectUrl || "");
+        setResults({});
+        return;
+      }
+
+      setJobId(created.jobId);
+      setResults(Object.fromEntries(created.targets.map((target) => [
+        target.platform,
+        { targetId: target.id, status: target.status },
+      ])) as Partial<Record<CreatePlatform, PlatformResult>>);
+      await Promise.all(created.targets.map(async (target) => {
+        try {
+          const runResponse = await fetch(`/api/publish/${encodeURIComponent(target.id)}/run`, {
+            method: "POST",
+          });
+          const result = await runResponse.json() as { error?: string };
+          if (!runResponse.ok) {
+            setResults((current) => ({
+              ...current,
+              [target.platform]: {
+                targetId: target.id,
+                status: "failed",
+                message: result.error || "Could not start this platform.",
+                error: result.error || "The target runner could not be started.",
+              },
+            }));
+          }
+        } catch {
+          setResults((current) => ({
+            ...current,
+            [target.platform]: {
+              targetId: target.id,
+              status: "failed",
+              message: "Could not start this platform.",
+              error: "The request to start this target failed.",
+            },
+          }));
+        }
+      }));
+      setPollAgain((current) => current + 1);
+    } catch (error) {
+      setJobError(error instanceof Error ? error.message : "The post could not be prepared.");
     } finally {
       setPublishing(false);
     }
   }
 
   async function retryPlatform(platform: CreatePlatform) {
-    await runMockPlatform(platform);
+    const targetId = results[platform]?.targetId;
+    if (!targetId) return;
+    setJobError("");
+    setResults((current) => ({
+      ...current,
+      [platform]: { ...current[platform], status: "uploading" },
+    }));
+    try {
+      const response = await fetch(`/api/publish/${encodeURIComponent(targetId)}/run`, {
+        method: "POST",
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) {
+        setResults((current) => ({
+          ...current,
+          [platform]: {
+            ...current[platform],
+            status: "failed",
+            message: result.error || "Could not retry this target.",
+            error: result.error || "The target runner could not be restarted.",
+          },
+        }));
+        return;
+      }
+      setPollAgain((current) => current + 1);
+    } catch (error) {
+      setResults((current) => ({
+        ...current,
+        [platform]: {
+          ...current[platform],
+          status: "failed",
+          message: "Could not retry this target.",
+          error: error instanceof Error ? error.message : "The target runner could not be restarted.",
+        },
+      }));
+    }
   }
 
   function togglePlatform(platform: CreatePlatform, value: boolean) {
+    setJobId(null);
     setSelected((current) => ({ ...current, [platform]: value }));
     setResults((current) => ({ ...current, [platform]: { status: "waiting", error: "" } }));
   }
@@ -878,6 +1208,7 @@ export default function CreatePostPage() {
               <option value="23">Comedy</option>
               <option value="26">Howto &amp; Style</option>
               <option value="28">Science &amp; Technology</option>
+              <option value="30">Movies &amp; Animation</option>
               <option value="20">Gaming</option>
               <option value="10">Music</option>
               <option value="17">Sports</option>
@@ -903,8 +1234,8 @@ export default function CreatePostPage() {
             </div>
           </fieldset>
           <label className="block">
-            <InfoLabel>Playlist</InfoLabel>
-            <input value={form.youtube.playlist} onChange={(event) => patchForm((current) => ({ ...current, youtube: { ...current.youtube, playlist: event.target.value } }))} className={textFieldClass} placeholder="Optional playlist name" />
+            <InfoLabel>Playlist ID</InfoLabel>
+            <input value={form.youtube.playlist} onChange={(event) => patchForm((current) => ({ ...current, youtube: { ...current.youtube, playlist: event.target.value } }))} className={textFieldClass} placeholder="Optional playlist ID" />
           </label>
           {mediaType === "video" && (
             <div>
@@ -915,7 +1246,9 @@ export default function CreatePostPage() {
                 accept="image/jpeg,image/png"
                 onChange={(event) => {
                   const file = event.target.files?.[0] ?? null;
-                  const thumbnailLimit = createPlatforms.youtube.limits.thumbnailBytes ?? 0;
+                  const thumbnailLimit = form.youtube.category === "30"
+                    ? createPlatforms.youtube.limits.movieThumbnailBytes ?? 0
+                    : createPlatforms.youtube.limits.thumbnailBytes ?? 0;
                   if (file && file.size > thumbnailLimit) {
                     setMediaError(`The YouTube thumbnail must be no larger than ${formatBytes(thumbnailLimit)}.`);
                   } else {
@@ -929,7 +1262,12 @@ export default function CreatePostPage() {
               <button type="button" onClick={() => thumbnailInput.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                 <ImagePlus className="h-4 w-4" /> {thumbnail ? thumbnail.name : "Choose JPEG/PNG thumbnail"}
               </button>
-              <p className="mt-1 text-[11px] text-[var(--muted)]">Up to {formatBytes(createPlatforms.youtube.limits.thumbnailBytes ?? 0)}.</p>
+              {uploadProgress.thumbnail !== undefined && publishing && (
+                <p className="mt-1 text-[11px] text-[var(--muted)]" role="status">
+                  Uploading thumbnail to private storage: {uploadProgress.thumbnail}%
+                </p>
+              )}
+              <p className="mt-1 text-[11px] text-[var(--muted)]">Up to {formatBytes(form.youtube.category === "30" ? createPlatforms.youtube.limits.movieThumbnailBytes ?? 0 : createPlatforms.youtube.limits.thumbnailBytes ?? 0)}.</p>
             </div>
           )}
         </>
@@ -951,8 +1289,8 @@ export default function CreatePostPage() {
             </select>
             {pagesError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">{pagesError}</p>}
           </label>
-          {renderOverrideText(platform, "description", "Post text", text, undefined, true, (value) => updateOverride(platform, "description", value))}
-          {mediaType === "video" && renderOverrideText(platform, "title", "Video title", videoTitle, undefined, false, (value) => updateOverride(platform, "title", value))}
+          {renderOverrideText(platform, "description", "Post text", text, createPlatforms.facebook.limits.description, true, (value) => updateOverride(platform, "description", value))}
+          {mediaType === "video" && renderOverrideText(platform, "title", "Video title", videoTitle, createPlatforms.facebook.limits.videoTitle ?? undefined, false, (value) => updateOverride(platform, "title", value))}
         </>
       );
     }
@@ -1110,7 +1448,7 @@ export default function CreatePostPage() {
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   {media.map((item, index) => (
-                    <article key={`${item.file.name}-${item.file.lastModified}`} className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                    <article key={item.id} className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
                       {item.type === "image" ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={item.url} alt={`Selected image ${index + 1}`} className="h-40 w-full object-contain bg-[var(--surface-muted)]" />
@@ -1126,6 +1464,17 @@ export default function CreatePostPage() {
                             {item.type === "video" ? ` · ${formatDuration(item.duration)}` : ""}
                           </p>
                         </div>
+                        {uploadProgress[item.id] !== undefined && publishing && (
+                          <div className="px-2.5 pb-2.5" role="status" aria-label={`Uploading ${item.file.name}`}>
+                            <div className="mb-1 flex justify-between text-[11px] text-[var(--muted)]">
+                              <span>Uploading to private storage</span>
+                              <span>{uploadProgress[item.id]}%</span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                              <div className="h-full bg-emerald-600 transition-[width]" style={{ width: `${uploadProgress[item.id]}%` }} />
+                            </div>
+                          </div>
+                        )}
                         <button type="button" aria-label={`Remove ${item.file.name}`} onClick={() => removeMedia(index)} className="rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)]">
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -1186,26 +1535,56 @@ export default function CreatePostPage() {
                 <p className="mt-0.5 text-xs text-[var(--muted)]">Only media-compatible platforms are listed.</p>
               </div>
               {connectionsError && <p role="alert" className="mb-3 break-words text-xs text-rose-700 dark:text-rose-300">{connectionsError}</p>}
+              <p className="mb-2 text-xs text-[var(--muted)]">
+                {dryRun
+                  ? "Dry run is on: mock publishers will be used."
+                  : "Dry run is off: YouTube and Facebook Page publish for real after confirmation."}
+              </p>
+              {publishSettingsError && (
+                <p role="status" className="mb-3 text-xs text-amber-700 dark:text-amber-300">
+                  Publishing settings could not be loaded. Dry run is off until the server confirms otherwise.
+                </p>
+              )}
               <div className="divide-y divide-[var(--border)]">
                 {mediaCandidates.map((platform) => (
                   <div key={platform} className="py-3">
+                    {(() => {
+                      const connection = connections.find((item) => item.platform === platform);
+                      const canUse = canSelectPlatform(platform);
+                      const needsReconnect = Boolean(connection?.publishingMessage) && !dryRun;
+                      const liveUnsupported = !dryRun && connected(platform) &&
+                        platform !== "youtube" && platform !== "facebook";
+                      return (
+                    <>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="font-semibold">{createPlatforms[platform].name}</p>
                         <p className="text-xs text-[var(--muted)]">
                           {connectionsLoaded
-                            ? connected(platform)
-                              ? connections.find((item) => item.platform === platform)?.accountName || "Connected"
-                              : "Not connected"
+                            ? needsReconnect
+                              ? connection?.publishingMessage
+                              : connected(platform)
+                                ? connection?.accountName || "Connected"
+                                : connection?.status === "token_expired"
+                                  ? "Connection expired"
+                                  : connection?.status === "no_page"
+                                    ? "Needs a Facebook Page"
+                                    : "Not connected"
                             : "Checking connection..."}
                         </p>
                       </div>
-                      {connectionsLoaded && connected(platform) ? (
+                      {connectionsLoaded && canUse ? (
                         <Toggle
                           label={`Publish to ${createPlatforms[platform].name}`}
                           checked={selected[platform]}
                           onChange={(value) => togglePlatform(platform, value)}
                         />
+                      ) : connectionsLoaded && liveUnsupported && !dryRun ? (
+                        <span className="text-xs text-[var(--muted)]">Enable Dry run to test</span>
+                      ) : connectionsLoaded && (needsReconnect || connection?.status === "token_expired") ? (
+                        <Link href={createPlatforms[platform].connectHref} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)]">
+                          Reconnect <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
+                        </Link>
                       ) : connectionsLoaded ? (
                         <Link href={createPlatforms[platform].connectHref} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--surface-muted)]">
                           Connect <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
@@ -1214,7 +1593,7 @@ export default function CreatePostPage() {
                         <span className="h-6 w-11 animate-pulse rounded-full bg-[var(--surface-muted)]" />
                       )}
                     </div>
-                    {selected[platform] && connected(platform) && (
+                    {selected[platform] && canUse && (
                       <>
                         <details className="group mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
                           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold">
@@ -1232,11 +1611,17 @@ export default function CreatePostPage() {
                         )}
                       </>
                     )}
+                    </>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
               <p className="mt-3 text-[11px] text-[var(--muted)]">
-                Not available for this media: {createPlatformNames.filter((platform) => !mediaCandidates.includes(platform)).map((platform) => `${createPlatforms[platform].name} (${mediaUnavailableReason(platform, media)})`).join(", ") || "none"}
+                Not available for this media or mode: {createPlatformNames.filter((platform) => !mediaCandidates.includes(platform) || (!dryRun && platform !== "youtube" && platform !== "facebook")).map((platform) => {
+                  if (!mediaCandidates.includes(platform)) return `${createPlatforms[platform].name} (${mediaUnavailableReason(platform, media)})`;
+                  return `${createPlatforms[platform].name} (real publishing is not available yet)`;
+                }).join(", ") || "none"}
               </p>
             </section>
           </section>
@@ -1309,7 +1694,7 @@ export default function CreatePostPage() {
               {selectedPlatforms.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {selectedPlatforms.map((platform) => {
-                    const result = results[platform] ?? { status: "waiting" as const, error: "" };
+                    const result = results[platform] ?? { status: "waiting" as const };
                     return (
                       <div key={platform} className="rounded-lg border border-[var(--border)] p-3">
                         <div className="flex items-center justify-between gap-2 text-sm">
@@ -1326,22 +1711,44 @@ export default function CreatePostPage() {
                           </span>
                         </div>
                         {result.status === "published" && (
-                          <a href="#create-preview" onClick={() => setPreviewPlatform(platform)} className="mt-1 inline-block text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
-                            View preview
-                          </a>
+                          result.externalUrl ? (
+                            <a href={result.externalUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
+                              View post
+                            </a>
+                          ) : (
+                            <p className="mt-1 text-xs text-[var(--muted)]">Mock publish complete.</p>
+                          )
                         )}
                         {result.status === "failed" && (
-                          <div className="mt-2 flex items-center gap-3 text-xs">
-                            <button type="button" aria-expanded={detailsOpen[platform] === true} onClick={() => setDetailsOpen((current) => ({ ...current, [platform]: !current[platform] }))} className="font-semibold underline underline-offset-2">Details</button>
-                            <button type="button" onClick={() => void retryPlatform(platform)} disabled={publishing} className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
-                              <RefreshCw className="h-3 w-3" /> Retry
-                            </button>
-                            {detailsOpen[platform] && <p className="break-words text-[var(--muted)]">{result.error}</p>}
+                          <div className="mt-2 space-y-2 text-xs">
+                            <p role="alert" className="text-rose-700 dark:text-rose-300">
+                              {result.message || "This platform could not publish the post."}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3">
+                              {result.reconnectUrl && (
+                                <Link href={result.reconnectUrl} className="font-semibold text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
+                                  Reconnect
+                                </Link>
+                              )}
+                              <button type="button" aria-expanded={detailsOpen[platform] === true} onClick={() => setDetailsOpen((current) => ({ ...current, [platform]: !current[platform] }))} className="font-semibold underline underline-offset-2">Details</button>
+                              <button type="button" onClick={() => void retryPlatform(platform)} disabled={publishing || !result.targetId} className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300 disabled:opacity-50">
+                                <RefreshCw className="h-3 w-3" /> Retry
+                              </button>
+                            </div>
+                            {detailsOpen[platform] && (
+                              <p className="break-words text-[var(--muted)]">{result.error || "No additional details were returned."}</p>
+                            )}
                           </div>
                         )}
                       </div>
                     );
                   })}
+                </div>
+              )}
+              {jobError && (
+                <div role="alert" className="mt-3 rounded-lg border border-rose-300/60 bg-rose-50/60 p-3 text-xs text-rose-700 dark:bg-rose-950/20 dark:text-rose-300">
+                  <p>{jobError}</p>
+                  {jobReconnectUrl && <Link href={jobReconnectUrl} className="mt-1 inline-block font-semibold underline underline-offset-2">Reconnect</Link>}
                 </div>
               )}
               <button
@@ -1351,10 +1758,12 @@ export default function CreatePostPage() {
                 className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {publishing && <LoaderCircle className="h-4 w-4 animate-spin" />}
-                Publish
+                {publishing ? "Preparing..." : dryRun ? "Start dry run" : "Publish"}
               </button>
               <p className="mt-2 text-center text-[11px] text-[var(--muted)]">
-                Dry run only: each selected platform waits 2 seconds. Nothing will be uploaded or published.
+                {dryRun
+                  ? "Mock adapters wait 2 seconds per platform. No post is sent to social platforms."
+                  : "Media uploads directly to private storage. Publishing starts only after confirmation."}
               </p>
               {!connectionsLoaded && <p role="status" className="mt-2 text-center text-xs text-[var(--muted)]">Checking connected accounts...</p>}
             </section>
@@ -1368,10 +1777,16 @@ export default function CreatePostPage() {
             <h2 id="publish-confirm-title" className="text-lg font-bold">
               Publish to {selectedPlatforms.map((platform) => createPlatforms[platform].name).join(", ")} now?
             </h2>
-            <p className="mt-2 text-sm text-[var(--muted)]">This is a mocked dry run. No media or post data is sent to any platform.</p>
+            <p className="mt-2 text-sm text-[var(--muted)]">
+              {dryRun
+                ? "This dry run uses mock publishers. No media or post data is sent to social platforms."
+                : "This will upload the selected media to the chosen social accounts and publish the post."}
+            </p>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setConfirmOpen(false)} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold hover:bg-[var(--surface-muted)]">Cancel</button>
-              <button type="button" onClick={() => void confirmPublish()} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Confirm dry run</button>
+              <button type="button" onClick={() => void confirmPublish()} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                {dryRun ? "Confirm dry run" : "Publish now"}
+              </button>
             </div>
           </section>
         </div>

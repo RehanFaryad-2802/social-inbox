@@ -27,6 +27,7 @@ function toDatabaseRow(
     avatar_style: settings.avatarStyle,
     ai_suggestions_enabled: settings.aiSuggestionsEnabled,
     ai_consent_accepted: settings.aiConsentAccepted,
+    publish_dry_run: settings.publishDryRun,
     ai_style: settings.aiStyle,
     ...(filterDefaultsAvailable ? { filter_defaults: settings.filterDefaults } : {}),
     updated_at: new Date().toISOString(),

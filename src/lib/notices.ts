@@ -132,6 +132,20 @@ export const notices = [
     title: "AI reply suggestions",
     message: `${geminiAiConsentText} Google is the default data processor; Anthropic's API is used only if configured instead. AI is optional.`,
   },
+  {
+    id: "temporary-post-media",
+    platform: "General",
+    category: "Storage",
+    title: "Temporary post media",
+    message: "Media selected for publishing is stored in a private bucket temporarily, then deleted after successful publishing or within 24 hours. Short-lived media URLs expire after one hour.",
+  },
+  {
+    id: "post-ai-media",
+    platform: "General",
+    category: "Data",
+    title: "AI post suggestions",
+    message: "The configured AI provider receives text notes and post text only. Media files are never sent to AI.",
+  },
 ] as const satisfies readonly NoticeDefinition[];
 
 export type Notice = (typeof notices)[number];

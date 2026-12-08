@@ -154,7 +154,7 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
     }
     authorizationUrl.searchParams.set(
       "scope",
-      "openid email profile https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/gmail.modify",
+      "openid email profile https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/gmail.modify",
     );
     authorizationUrl.searchParams.set("access_type", "offline");
     authorizationUrl.searchParams.set("prompt", "consent");
@@ -167,6 +167,7 @@ export async function beginOAuthConnection(request: NextRequest, provider: Provi
       "scope",
       [
         "pages_show_list",
+        "pages_manage_posts",
         "pages_read_engagement",
         "pages_read_user_content",
         "pages_manage_engagement",

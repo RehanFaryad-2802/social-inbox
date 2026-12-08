@@ -11,6 +11,10 @@ import { hasInstagramProfessionalAccount } from "@/lib/platforms/instagram";
 
 const connectionPlatforms = ["youtube", "facebook", "instagram", "tiktok", "gmail"] as const;
 type ConnectionPlatform = (typeof connectionPlatforms)[number];
+const publishingScopes: Partial<Record<ConnectionPlatform, string[]>> = {
+  youtube: ["https://www.googleapis.com/auth/youtube.upload"],
+  facebook: ["pages_manage_posts", "pages_read_engagement"],
+};
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -31,6 +35,9 @@ export async function GET() {
       try {
         const accounts = await getAccounts(userId, accountPlatform[platform]);
         const account = accounts[0];
+        const missingPublishingScopes = publishingScopes[platform]?.filter(
+          (scope) => !account?.scopes.includes(scope),
+        ) ?? [];
         const tokenExpired = Boolean(account) && (
           account.metadata.tokenStatus === "expired" ||
           (platform === "gmail" &&
@@ -92,6 +99,12 @@ export async function GET() {
           connected: Boolean(account?.accessToken) &&
             ["connected", "token_expired", "no_page"].includes(connectionStatus),
           status: connectionStatus,
+          publishingReady: missingPublishingScopes.length === 0,
+          publishingMessage: missingPublishingScopes.length > 0
+            ? platform === "youtube"
+              ? "Reconnect Google to allow uploads."
+              : "Reconnect Facebook to allow posting."
+            : undefined,
           statusMessage,
           error: connectionError,
           accountName:

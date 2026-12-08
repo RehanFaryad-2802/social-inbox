@@ -14,6 +14,8 @@ export type CreatePlatformConfig = {
     photoTitle?: number;
     videoTitle?: number | null;
     thumbnailBytes?: number;
+    movieThumbnailBytes?: number;
+    photoBytes?: number;
     description?: number;
     photoDescription?: number;
     tagsTotal?: number;
@@ -31,6 +33,7 @@ const acceptedImageTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 export const createPlatforms: Record<CreatePlatform, CreatePlatformConfig> = {
   // https://developers.google.com/youtube/data/reference/rest/v3/videos
   // https://developers.google.com/youtube/data/reference/rest/v3/videos/insert
+  // https://developers.google.com/youtube/data/reference/rest/v3/thumbnails/set
   youtube: {
     name: "YouTube",
     connectHref: "/api/connect/google",
@@ -40,20 +43,27 @@ export const createPlatforms: Record<CreatePlatform, CreatePlatformConfig> = {
       description: 5000,
       tagsTotal: 500,
       tag: 100,
-      thumbnailBytes: 2 * 1024 * 1024,
+      thumbnailBytes: 50 * 1024 * 1024,
+      movieThumbnailBytes: 2 * 1024 * 1024,
     },
     sources: [
       "https://developers.google.com/youtube/data/reference/rest/v3/videos",
       "https://developers.google.com/youtube/data/reference/rest/v3/videos/insert",
+      "https://developers.google.com/youtube/data/reference/rest/v3/thumbnails/set",
     ],
   },
   // https://developers.facebook.com/docs/graph-api/reference/page/feed/
+  // https://developers.facebook.com/docs/graph-api/reference/page/photos/
   // https://developers.facebook.com/documentation/video-api/guides/publishing
   facebook: {
     name: "Facebook Page",
     connectHref: "/api/connect/facebook",
     capabilities: { video: true, imageMimeTypes: commonImageTypes, text: true },
-    limits: { videoTitle: null },
+    limits: {
+      description: 63206,
+      videoTitle: 255,
+      photoBytes: 10 * 1024 * 1024,
+    },
     sources: [
       "https://developers.facebook.com/docs/graph-api/reference/page/feed/",
       "https://developers.facebook.com/documentation/video-api/guides/publishing",
